@@ -18,6 +18,9 @@ import visao
 PASTA_DADOS = Path.home() / ".autoclicker_tarefas"   # o que você ensinou (fica fora do Git)
 # diário da última execução (o que a tarefa fez e por que parou), na pasta do programa
 ARQUIVO_REGISTRO = Path(__file__).resolve().parent.parent / "registro_tarefas.txt"
+TAMANHO_MAX_REGISTRO = 5 * 1024 * 1024
+TOQUE_TECLA = 0.06      # quanto tempo uma tecla fica apertada num toque
+TOQUE_MOUSE = 0.03      # quanto tempo o botão fica apertado num clique
 
 
 class Parado(Exception):
@@ -169,8 +172,15 @@ class Contexto:
             self.registrar(texto)
 
     def registrar(self, texto):
-        """Escreve uma linha no diário (registro_tarefas.txt)."""
+        """Escreve uma linha no diário (registro_tarefas.txt). Rodando a noite toda, ele não
+        passa de ~5 MB: quando enche, guarda só a metade mais nova."""
         try:
+            self._linhas_registro = getattr(self, "_linhas_registro", 0) + 1
+            if self._linhas_registro % 2000 == 0 and ARQUIVO_REGISTRO.stat().st_size > TAMANHO_MAX_REGISTRO:
+                dados = ARQUIVO_REGISTRO.read_bytes()
+                metade = dados[len(dados) // 2:]
+                metade = metade[metade.find(b"\n") + 1:]
+                ARQUIVO_REGISTRO.write_bytes(b"(registro antigo cortado para nao ficar grande demais)\n" + metade)
             with open(ARQUIVO_REGISTRO, "a", encoding="utf-8") as f:
                 f.write(f"{time.strftime('%H:%M:%S')}  [{self.ex.contagem}] {texto}\n")
         except OSError:
@@ -203,8 +213,12 @@ class Contexto:
 
     # ---- mouse e teclado
     def clicar(self, botao="left", vezes=1):
-        self.aguardar_jogo()
-        self.ex.mouse.click(_botao(botao), vezes)
+        """Clica como uma pessoa: o botão fica apertado um instante (TOQUE_MOUSE).
+        Um clique de 0 ms às vezes o Roblox não vê."""
+        for i in range(vezes):
+            if i:
+                self.esperar(TOQUE_MOUSE)
+            self.segurar(TOQUE_MOUSE, botao)
 
     def apertar(self, botao="left"):
         self.aguardar_jogo()
@@ -227,10 +241,9 @@ class Contexto:
             self.soltar(botao)
 
     def tecla(self, nome):
-        self.aguardar_jogo()
-        k = _tecla(nome)
-        self.ex.teclado.press(k)
-        self.ex.teclado.release(k)
+        """Aperta e solta uma tecla, deixando-a apertada um instante (TOQUE_TECLA).
+        Um toque de 0 ms às vezes o Roblox não vê (ex.: a vara não sai ou não volta)."""
+        self.segurar_tecla(nome, TOQUE_TECLA)
 
     def apertar_tecla(self, nome):
         """Aperta e DEIXA apertada (solte com soltar_tecla). Não mexe no mouse."""

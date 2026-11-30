@@ -43,11 +43,19 @@ DENSIDADE_DOURADO = 0.9            # peixe do meio dourado enche ~100%; brilhos/
 DENSIDADE_AVISO = 0.45              # "!" enche ~50-90% do quadradinho; brilhos no máx. ~33%
 SEGURANCA_VERMELHO = 0.25           # depois de ver vermelho fica solto pelo menos isso (s)
 TEMPO_SUMIDO_FIM = 1.0              # medidor fora da tela por esse tempo = pesca acabou
-TEMPO_MAX_MINIJOGO = 60
+TEMPO_MAX_MINIJOGO = 45
+TEMPO_SO_ESCURO = 5.0              # só verde-escuro (sem verde vivo nem vermelho) por isso = acabou
+                                   # (folhas verdes da água têm a mesma cor do arco escurecido)
+# Vara na mão: o slot da vara na barra de itens fica com um círculo CLARO quando ela está
+# na mão e um círculo ESCURO quando não está (é da tela do jogo: não muda com a luz).
+# A barra de itens SOME durante o minijogo e volta quando ele acaba.
+LIMIAR_TROCA = 300                 # pixels (em 1072p) que mudam no slot quando a vara entra/sai
+TEMPO_TECLA_VARA = 0.8             # depois da tecla da vara, até a barra mostrar a troca
+TENTATIVAS_VARA = 4
 CLIQUES_POR_SEGUNDO = 10
 FALHAS_SEGUIDAS_MAX = 60           # ~15 min sem nenhum peixe morder (jogo caiu?): aí sim para
 PAUSA_ENTRE_PESCAS = 1.5           # depois do T: o jogo ignora o clique enquanto coleta
-TEMPO_VARA_GUARDADA = 1.5          # vara fora da mão: o jogo coleta o peixe
+TEMPO_VARA_GUARDADA = 0.8          # vara fora da mão (além dos 0,8 s da conferência): o jogo coleta o peixe
 TEMPO_EQUIPAR = 1.0                # depois de pegar a vara de novo, antes de lançar
 
 
@@ -92,14 +100,14 @@ class PescarProjectSlayers(Tarefa):
             ctx.parar_com_aviso(
                 "Para coletar guardando a vara, escolha em \"Equipar a vara (tecla)\" o número "
                 "do slot onde a vara está (ex.: 1). É essa tecla que guarda e pega a vara.")
-        if aj.get("slot", "0") != "0":
-            ctx.status(f"Equipando a vara (tecla {aj['slot']})…")
-            ctx.tecla(aj["slot"])
-            ctx.esperar(0.8)
-
+        self.disco = None             # onde fica o slot da vara na tela (aprende na 1ª troca)
+        self.ref_vara = {}            # como o slot fica com a vara (True) e sem (False)
         falhas = 0
         self.sem_mordida = 0          # voltas seguidas sem "!" (decide o que tentar)
         self.talvez_na_agua = False
+        if aj.get("slot", "0") != "0":
+            ctx.status(f"Pegando a vara (tecla {aj['slot']}) e conferindo na barra de itens…")
+            self.apertar_vara(ctx, True)
         while True:
             try:
                 falhas = self.uma_pesca(ctx, falhas)
@@ -114,12 +122,11 @@ class PescarProjectSlayers(Tarefa):
         """Uma volta: lançar, esperar o "!", minijogo, coletar. Devolve as falhas seguidas.
 
         Para não travar NUNCA, ele não confia em cores que mudam com a luz do jogo (água,
-        respingo). Só confia no "!" e no medidor (são da tela do jogo, não mudam). Quando o
-        "!" não vem, cada volta tenta UMA coisa diferente, em rodízio:
-          1ª e 2ª vez: um clique (se a isca estava na água, recolhe; se não, lança)
-          3ª vez: aperta a tecla da vara (se ela saiu da mão, volta)
-        Assim qualquer situação (isca fora, lançamento ignorado, vara guardada) se resolve
-        em no máximo 3 voltas."""
+        respingo). Só confia no "!", no medidor e na barra de itens (são da tela do jogo).
+        A vara: toda vez que aperta a tecla dela, confere na barra de itens se ela entrou ou
+        saiu da mão e corrige na hora. Enquanto espera o "!", olha se a vara ainda está na mão.
+        Se o "!" não vem: guarda e pega a vara de novo (isso recolhe a linha) e lança de novo.
+        Se a barra de itens não puder ser lida, usa o rodízio antigo (clique, clique, tecla)."""
         aj = ctx.ajustes
         if falhas >= FALHAS_SEGUIDAS_MAX:
             ctx.parar_com_aviso(
@@ -127,21 +134,45 @@ class PescarProjectSlayers(Tarefa):
                 "pode ter caído ou o personagem saiu da beira da água. Confira e aperte Iniciar.")
 
         achou = {"aviso": False, "medidor": False, "centro": None}
+        tem_slot = aj.get("slot", "0") != "0"
         if self.talvez_na_agua:
             # a volta anterior terminou com um clique que pode ter lançado: só espera
             self.talvez_na_agua = False
         else:
+            if tem_slot and self.vara_na_mao(ctx) is False:
+                ctx.registrar("A vara não está na mão (barra de itens). Pegando antes de lançar.")
+                self.apertar_vara(ctx, True)
             self.lancar(ctx)
 
-        # 1. esperar o "!" (ou o medidor, se o jogo já começar sozinho)
+        # 1. esperar o "!" (ou o medidor, se o jogo já começar sozinho). De tempos em tempos
+        #    confere se a vara continua na mão: se saiu, não fica esperando à toa.
+        sem_vara = {"vezes": 0, "proxima": time.perf_counter() + 1.5}
         def mordeu():
             achou.update(self.olhar(ctx))
-            return achou["aviso"] or achou["medidor"]
+            if achou["aviso"] or achou["medidor"]:
+                return True
+            if tem_slot and self.ref_vara and time.perf_counter() >= sem_vara["proxima"]:
+                sem_vara["proxima"] = time.perf_counter() + 1.0
+                sem_vara["vezes"] = sem_vara["vezes"] + 1 if self.vara_na_mao(ctx) is False else 0
+                if sem_vara["vezes"] >= 2:
+                    return True
+            return False
         if not ctx.esperar_ate(mordeu, float(aj.get("espera_max", 30)),
-                               status="Esperando o \"!\" aparecer", intervalo=0.03):
+                               status="Esperando o \"!\" aparecer", intervalo=0.03) \
+                or not (achou["aviso"] or achou["medidor"]):
             self.sem_mordida += 1
             n = self.sem_mordida
-            if n % 3 == 0 and aj.get("slot", "0") != "0":
+            ctx.soltar_tudo()
+            if tem_slot and self.disco:
+                if sem_vara["vezes"] >= 2:
+                    ctx.registrar("A vara saiu da mão enquanto esperava o \"!\" (barra de itens). "
+                                  "Pegando de novo.")
+                else:
+                    ctx.registrar(f"Nada mordeu ({n}ª vez seguida). Guardando e pegando a vara "
+                                  "de novo (recolhe a linha) para lançar outra vez.")
+                self.apertar_vara(ctx, True)
+                return falhas + 1
+            if n % 3 == 0 and tem_slot:
                 ctx.registrar(f"Nada mordeu ({n}ª vez seguida): a vara pode ter saído da mão.")
                 ctx.soltar_tudo()
                 self.trocar_vara(ctx)
@@ -188,16 +219,164 @@ class PescarProjectSlayers(Tarefa):
         if aj.get("coleta") == "guardar":
             slot = aj.get("slot", "0")
             ctx.status(f"Coletando: guardando a vara (tecla {slot})…")
-            ctx.tecla(slot)
+            if self.apertar_vara(ctx, False) is False:
+                ctx.registrar("Não consegui confirmar a vara guardada (o peixe pode não ter sido coletado).")
             ctx.esperar(TEMPO_VARA_GUARDADA)
             ctx.status(f"Pegando a vara de novo (tecla {slot})…")
-            ctx.tecla(slot)
-            ctx.esperar(TEMPO_EQUIPAR)
+            self.apertar_vara(ctx, True)
             return
         segundos = float(aj.get("segundos_t", "3"))
         if segundos > 0:
             ctx.status(f"Coletando (segurando T por {segundos:.0f} s)…")
             ctx.segurar_tecla("t", segundos)
+
+    def foto_barra(self, ctx):
+        """Foto da barra de itens (embaixo, no meio da tela)."""
+        w, h = ctx.tela()
+        return ctx.foto_area(w * 0.3, h * 0.86, w * 0.7, h * 0.995)
+
+    @staticmethod
+    def mudanca(a, b, passo=2):
+        """Quantos pixels mudaram bastante entre duas fotos do mesmo lugar."""
+        if a.w != b.w or a.h != b.h:
+            return 10 ** 9
+        da, db, w = a.dados, b.dados, a.w
+        n = 0
+        for y in range(0, a.h, passo):
+            base = y * w * 4
+            for x in range(0, w, passo):
+                i = base + x * 4
+                if abs(da[i] - db[i]) + abs(da[i + 1] - db[i + 1]) + abs(da[i + 2] - db[i + 2]) > 60:
+                    n += 1
+        return n * passo * passo
+
+    # ------------------------------------------------------------- a vara na mão
+    def foto_barra_parada(self, ctx):
+        """Foto da barra de itens depois que ela parou de mudar (ela some no minijogo e
+        volta aos poucos). Espera no máximo ~1 s."""
+        e2 = self.esc * self.esc
+        a = self.foto_barra(ctx)
+        for _ in range(6):
+            ctx.esperar(0.15)
+            b = self.foto_barra(ctx)
+            if self.mudanca(a, b) < 200 * e2:
+                return b
+            a = b
+        return a
+
+    def apertar_vara(self, ctx, querer):
+        """Aperta a tecla da vara e CONFERE na barra de itens se ela ficou como `querer`
+        (True = na mão, False = guardada). Se a tecla não pegou ou a vara ficou ao contrário,
+        aperta de novo. Devolve True (conferido), False (não conseguiu) ou None (a barra de
+        itens nunca pôde ser lida: apertou uma vez só, como antigamente)."""
+        slot = ctx.ajustes.get("slot", "0")
+        if slot == "0":
+            return None
+        quer = "na mão" if querer else "guardada"
+        for tentativa in range(TENTATIVAS_VARA):
+            ctx.aguardar_jogo()        # a foto tem que ser do jogo, não de outra janela na frente
+            antes = self.foto_barra_parada(ctx)
+            ctx.tecla(slot)
+            ctx.esperar(TEMPO_TECLA_VARA)
+            ficou = self.troca_da_vara(antes, self.foto_barra(ctx))
+            if ficou is None:
+                if self.disco is None:
+                    if not getattr(self, "avisou_barra", False):
+                        self.avisou_barra = True
+                        ctx.registrar("Ainda não deu para ver a vara na barra de itens (a barra "
+                                      "precisa aparecer na tela). Seguindo sem conferir por enquanto.")
+                    return None
+                ctx.registrar(f"A tecla {slot} não mudou a barra de itens (vara devia ficar {quer}). "
+                              "Apertando de novo.")
+                ctx.esperar(0.3)
+                continue
+            if ficou == querer:
+                if tentativa:
+                    ctx.registrar(f"Vara {quer} (conferido na barra de itens).")
+                return True
+            ctx.registrar(f"A vara ficou {'na mão' if ficou else 'guardada'} e devia ficar {quer} "
+                          f"(estava ao contrário). Apertando {slot} de novo.")
+        ctx.registrar(f"Não consegui deixar a vara {quer} depois de {TENTATIVAS_VARA} apertos.")
+        return False
+
+    @staticmethod
+    def _brilhos(img, passo=2):
+        """Brilho (R+G+B) dos pixels, pulando de `passo` em `passo`: lista de linhas."""
+        d, w, linhas = img.dados, img.w, []
+        for y in range(0, img.h, passo):
+            i, f = y * w * 4, (y + 1) * w * 4
+            linhas.append([b + g + r for b, g, r in zip(d[i:f:4 * passo], d[i + 1:f:4 * passo],
+                                                        d[i + 2:f:4 * passo])])
+        return linhas
+
+    def troca_da_vara(self, antes, depois):
+        """Compara a barra de itens antes e depois da tecla da vara. Devolve True (o slot
+        ficou CLARO = vara entrou na mão), False (ficou ESCURO = saiu) ou None (não mudou
+        nada ou mudou a tela toda). Na 1ª troca clara aprende onde fica o slot da vara."""
+        if antes.w != depois.w or antes.h != depois.h or not antes.w:
+            return None
+        p, e = 2, self.esc
+        dif = [[b - a for a, b in zip(la, lb)]
+               for la, lb in zip(self._brilhos(antes, p), self._brilhos(depois, p))]
+        todos = sorted(v for linha in dif for v in linha)
+        base = todos[len(todos) // 2]   # a tela toda clareou/escureceu (pisca vermelho): desconta
+        pts = [(x * p, y * p, v - base) for y, linha in enumerate(dif)
+               for x, v in enumerate(linha) if abs(v - base) > 90]
+        if self.disco:                   # já sabe onde fica o slot: só olha lá
+            x0, y0, x1, y1 = (c - o for c, o in zip(self.disco, (antes.x, antes.y) * 2))
+            pts = [q for q in pts if x0 <= q[0] <= x1 and y0 <= q[1] <= y1]
+        if len(pts) * p * p < LIMIAR_TROCA * e * e:
+            return None
+        xs, ys, k = sorted(q[0] for q in pts), sorted(q[1] for q in pts), len(pts) // 20
+        bx0, bx1, by0, by1 = xs[k], xs[-1 - k], ys[k], ys[-1 - k]
+        if bx1 - bx0 > 150 * e or by1 - by0 > 150 * e:
+            return None                  # mudou muita coisa (não foi só o slot)
+        claros = sum(1 for q in pts if q[2] > 0) / len(pts)
+        if 0.25 < claros < 0.75:
+            return None
+        ficou = claros >= 0.75
+        if not self.disco:
+            m = 14 * e
+            self.disco = (antes.x + bx0 - m, antes.y + by0 - m, antes.x + bx1 + m, antes.y + by1 + m)
+        self.ref_vara = {ficou: self._slot(depois), (not ficou): self._slot(antes)}
+        return ficou
+
+    def _slot(self, img):
+        """Brilhos do slot da vara (recortado de uma foto da barra), descontando a cor do
+        fundo em volta (borda do recorte): assim um pisca-vermelho não engana."""
+        x0, y0, x1, y1 = (int(c - o) for c, o in zip(self.disco, (img.x, img.y) * 2))
+        linhas = self._brilhos(img.recorte(x0, y0, x1, y1), 2)
+        if not linhas or not linhas[0]:
+            return []
+        borda = linhas[0] + linhas[-1] + [l[0] for l in linhas] + [l[-1] for l in linhas]
+        fundo = sum(borda) / len(borda)
+        return [v - fundo for l in linhas for v in l]
+
+    @staticmethod
+    def _distancia(a, b):
+        if not a or len(a) != len(b):
+            return None
+        return sum(abs(x - y) for x, y in zip(a, b)) / len(a)
+
+    def distancias_vara(self, ctx):
+        """(distância para 'vara na mão', distância para 'vara guardada') do slot agora."""
+        if len(self.ref_vara) < 2:
+            return None, None
+        agora = self._slot(self.foto_barra(ctx))
+        return (self._distancia(agora, self.ref_vara[True]),
+                self._distancia(agora, self.ref_vara[False]))
+
+    def vara_na_mao(self, ctx):
+        """True/False olhando o slot da vara agora (comparando com a última troca
+        conferida), ou None se não dá para ter certeza."""
+        com, sem = self.distancias_vara(ctx)
+        if com is None or sem is None:
+            return None
+        if com < 0.6 * sem:
+            return True
+        if sem < 0.6 * com:
+            return False
+        return None
 
     def lancar(self, ctx):
         ctx.status("Lançando a vara…")
@@ -242,9 +421,11 @@ class PescarProjectSlayers(Tarefa):
         cx, cy = centro
         inicio = time.perf_counter()
         ultimo_vermelho = -10.0
+        ultimo_forte = time.perf_counter()
         sumiu_desde = parado_desde = x_anterior = None
         proximo_clique = 0.0
         dourado_seguido = 0
+        proxima_barra, barra_max, barra_volta = 0.0, 0.0, 0
         self.viu_dourado = False
         try:
             while time.perf_counter() - inicio < TEMPO_MAX_MINIJOGO:
@@ -281,7 +462,12 @@ class PescarProjectSlayers(Tarefa):
                 verde = ctx.procurar(img, *VERDE, passo=2)
                 escuro = ctx.procurar(img, *VERDE_ESCURO, passo=2)
                 vermelho = verm["n"] >= 60 * e2
-                na_tela = vermelho or verde["n"] >= 400 * e2 or escuro["n"] >= 150 * e2
+                forte = vermelho or verde["n"] >= 400 * e2
+                if forte:
+                    ultimo_forte = agora
+                # o verde-escuro sozinho só vale por pouco tempo: vitórias-régias e grama têm
+                # essa cor e, sem isso, o minijogo "continuava" sem medidor nenhum (30/11)
+                na_tela = forte or (escuro["n"] >= 150 * e2 and agora - ultimo_forte < TEMPO_SO_ESCURO)
                 if vermelho:
                     ultimo_vermelho = agora
 
@@ -290,6 +476,19 @@ class PescarProjectSlayers(Tarefa):
                 verde_max = max(verde_max, verde["n"])
                 if verde["x"] is not None and verde["n"] >= 0.7 * verde_max and verde["n"] >= 400 * e2:
                     cx, cy = verde["x"], verde["y"]
+
+                # a barra de itens some no minijogo e volta quando ele acaba. Se o slot da vara
+                # voltou a ficar igual ao "vara na mão", acabou (nenhuma cor da água engana isso)
+                if self.ref_vara and agora - inicio > 1.0 and agora >= proxima_barra:
+                    proxima_barra = agora + 0.3
+                    com, _ = self.distancias_vara(ctx)
+                    if com is not None:
+                        barra_max = max(barra_max, com)
+                        voltou = barra_max >= 40 and com < 0.35 * barra_max
+                        barra_volta = barra_volta + 1 if voltou else 0
+                        if barra_volta >= 3:
+                            ctx.registrar("Minijogo: a barra de itens voltou, acabou.")
+                            return self.viu_dourado
 
                 # fim: medidor sumiu, ou ponteiro parado (peixe dourado)
                 if not na_tela:
