@@ -159,10 +159,12 @@ class Contexto:
             self.ex._parar.wait(min(resta, 0.05))
         self._checar()
 
-    def status(self, texto):
+    def status(self, texto, diario=True):
+        """Mostra o texto na janela. diario=False: não escreve no registro (mensagens que
+        mudam muitas vezes por segundo, como verde/vermelho do minijogo)."""
         self.ex.status = texto
         base = texto.split(" (")[0]          # ignora a contagem regressiva "(12 s)"
-        if base != self._ultimo_status:
+        if diario and base != self._ultimo_status:
             self._ultimo_status = base
             self.registrar(texto)
 

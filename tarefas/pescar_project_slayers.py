@@ -32,8 +32,11 @@ BRANCO = (255, 255, 255), 20        # ponteiro
 TECLA = (235, 235, 235), 45         # tecla acesa: quadradinho claro (branco ou cinza-claro, muda com a luz)
 ANEL_TECLA = (245, 200, 75), 45     # anel amarelo em volta da tecla que deve ser apertada
 DENSIDADE_TECLA = 0.6               # a tecla acesa enche ~75% do quadradinho
-TEMPO_TECLA = 0.08                  # quanto tempo A/D fica apertada
-INTERVALO_TECLA = 0.3               # olha de novo a tecla acesa depois disso
+# A/D: a tecla acesa tem 3 bolinhas embaixo = precisa de 3 apertos, e um anel que é o
+# tempo para fazer isso. Na noite de 30/11, 96% dos peixes que escaparam tiveram A/D
+# (apertávamos a cada 0,3-0,4 s, devagar demais). Agora: ~8 apertos por segundo.
+TEMPO_TECLA = 0.05                  # quanto tempo A/D fica apertada (o Roblox vê)
+INTERVALO_TECLA = 0.12              # entre um aperto e o próximo enquanto a tecla está acesa
 
 ALTURA_REF = 1072                   # altura da tela nos vídeos (o resto é proporcional)
 DENSIDADE_DOURADO = 0.9            # peixe do meio dourado enche ~100%; brilhos/bolinhas ficam abaixo de ~0,75
@@ -232,6 +235,9 @@ class PescarProjectSlayers(Tarefa):
         bloco = max(6, round(24 * e / 2) * 2)
         proxima_tecla = 0.0
         tecla_presa, soltar_tecla_em = None, 0.0
+        ultima_acesa, ultima_vez_acesa = None, -10.0
+        apertos = {"a": 0, "d": 0}
+        vezes_vermelho, estava_vermelho = 0, False
         verde_max = 0
         cx, cy = centro
         inicio = time.perf_counter()
@@ -265,7 +271,10 @@ class PescarProjectSlayers(Tarefa):
                                 and ctx.procurar(lado, *ANEL_TECLA, passo=2)["n"] >= 60 * e2):
                             ctx.apertar_tecla(tecla)
                             tecla_presa, soltar_tecla_em = tecla, agora + TEMPO_TECLA
-                            ctx.registrar(f"Minijogo: apertei {tecla.upper()}")
+                            apertos[tecla] += 1
+                            if tecla != ultima_acesa or agora - ultima_vez_acesa > 0.6:
+                                ctx.registrar(f"Minijogo: {tecla.upper()} acesa, apertando rápido")
+                            ultima_acesa, ultima_vez_acesa = tecla, agora
                             proxima_tecla = agora + INTERVALO_TECLA
                             break
                 verm = ctx.procurar(img, *VERMELHO_VIVO, passo=2)
@@ -313,21 +322,27 @@ class PescarProjectSlayers(Tarefa):
                     parado_desde = None
                 x_anterior = x
 
+                if vermelho and not estava_vermelho:
+                    vezes_vermelho += 1
+                estava_vermelho = vermelho
                 if agora - ultimo_vermelho < SEGURANCA_VERMELHO:
                     ctx.soltar()
-                    ctx.status("Minijogo: vermelho, soltando…")
+                    ctx.status("Minijogo: vermelho, soltando…", diario=False)
                 elif cliques:
                     ctx.soltar()
                     if agora >= proximo_clique:
                         ctx.clicar()
                         proximo_clique = agora + 1 / CLIQUES_POR_SEGUNDO
-                    ctx.status("Minijogo: verde, clicando…")
+                    ctx.status("Minijogo: verde, clicando…", diario=False)
                 else:
                     ctx.apertar()
-                    ctx.status("Minijogo: verde, segurando…")
+                    ctx.status("Minijogo: verde, segurando…", diario=False)
                 ctx.esperar(0.02)
             return False
         finally:
             if tecla_presa:
                 ctx.soltar_tecla(tecla_presa)
             ctx.soltar()
+            ctx.registrar(f"Minijogo: {time.perf_counter() - inicio:.0f} s, vermelho {vezes_vermelho}x, "
+                          f"apertos A={apertos['a']} D={apertos['d']}, "
+                          f"{'dourado' if self.viu_dourado else 'sem dourado'}")
