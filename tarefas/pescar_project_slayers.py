@@ -1,0 +1,333 @@
+# -*- coding: utf-8 -*-
+"""
+Pescar no Project Slayers 2 (Roblox).
+
+Feito com dois vídeos do jogo (30/11/2026, 5 pescas):
+    1. Depois de lançar, aparece um "!" AMARELO em cima da boia, na água.
+       É preciso CLICAR nessa hora para começar o minijogo (a tela pisca vermelho).
+    2. Aparece o medidor redondo: arco VERDE e um ponteiro branco.
+       Setas VERDES (>>) em cima do ponteiro = pode puxar (segurar o botão).
+       Setas / ponteiro VERMELHO VIVO = solte, senão a linha estica demais.
+       Em alguns peixes a ponta direita do arco fica vermelho-ESCURO (zona de perigo,
+       tamanho muda a cada peixe). Quando o ponteiro entra nela o arco inteiro escurece.
+       O programa só reage ao vermelho VIVO, então a zona escura não engana.
+    3. No fim o peixe do meio fica dourado, o ponteiro para e o medidor some.
+    4. Para coletar, segura a tecla T por alguns segundos.
+
+Ele acha o "!" e o medidor sozinho (procura as cores na tela), então não precisa
+ensinar nada. A câmera balança: durante o minijogo ele vai "seguindo" o medidor.
+"""
+
+import time
+import traceback
+
+from tarefas import Parado, Tarefa
+
+# cores medidas nos vídeos (R, G, B) e tolerância
+VERDE = (103, 255, 14), 40          # arco do medidor
+VERDE_ESCURO = (70, 180, 35), 25    # arco quando o ponteiro está no vermelho
+VERMELHO_VIVO = (235, 75, 95), 45   # setas / ponteiro no vermelho (a zona escura não entra)
+AMARELO_AVISO = (245, 200, 75), 30  # o "!" em cima da boia
+BRANCO = (255, 255, 255), 20        # ponteiro
+TECLA = (235, 235, 235), 45         # tecla acesa: quadradinho claro (branco ou cinza-claro, muda com a luz)
+ANEL_TECLA = (245, 200, 75), 45     # anel amarelo em volta da tecla que deve ser apertada
+DENSIDADE_TECLA = 0.6               # a tecla acesa enche ~75% do quadradinho
+TEMPO_TECLA = 0.08                  # quanto tempo A/D fica apertada
+INTERVALO_TECLA = 0.3               # olha de novo a tecla acesa depois disso
+
+ALTURA_REF = 1072                   # altura da tela nos vídeos (o resto é proporcional)
+DENSIDADE_DOURADO = 0.9            # peixe do meio dourado enche ~100%; brilhos/bolinhas ficam abaixo de ~0,75
+DENSIDADE_AVISO = 0.45              # "!" enche ~50-90% do quadradinho; brilhos no máx. ~33%
+SEGURANCA_VERMELHO = 0.25           # depois de ver vermelho fica solto pelo menos isso (s)
+TEMPO_SUMIDO_FIM = 1.0              # medidor fora da tela por esse tempo = pesca acabou
+TEMPO_MAX_MINIJOGO = 60
+CLIQUES_POR_SEGUNDO = 10
+FALHAS_SEGUIDAS_MAX = 60           # ~15 min sem nenhum peixe morder (jogo caiu?): aí sim para
+PAUSA_ENTRE_PESCAS = 1.5           # depois do T: o jogo ignora o clique enquanto coleta
+TEMPO_VARA_GUARDADA = 1.5          # vara fora da mão: o jogo coleta o peixe
+TEMPO_EQUIPAR = 1.0                # depois de pegar a vara de novo, antes de lançar
+
+
+class PescarProjectSlayers(Tarefa):
+    id = "pescar_ps2"
+    nome = "Pescar"
+    jogo = "Project Slayers 2"
+    descricao = ("Lança a vara, clica quando aparece o \"!\", segura no verde e solta no "
+                 "vermelho, coleta segurando T e repete. Fique na beira da água.")
+    unidade = "peixes"
+    janela = "Roblox"
+    alvos = []
+    sem_alvos = ("Nada para ensinar: ele acha o \"!\" e o medidor sozinho. "
+                 "Deixe o Roblox em tela cheia e a água limpa à frente.")
+
+    parametros = [
+        {"id": "slot", "nome": "Equipar a vara (tecla)", "tipo": "escolha", "padrao": "0",
+         "opcoes": [("0", "Já está")] + [(str(n), str(n)) for n in range(1, 10)]},
+        {"id": "puxar", "nome": "No verde", "tipo": "escolha", "padrao": "segurar",
+         "opcoes": [("segurar", "Segurar"), ("cliques", "Clicar rápido")]},
+        {"id": "lancar", "nome": "Lançar a vara", "tipo": "escolha", "padrao": "clique",
+         "opcoes": [("clique", "Clique"), ("segurar", "Segurar 1 s")]},
+        {"id": "espera_max", "nome": "Espera máxima pelo \"!\"", "tipo": "escolha",
+         "padrao": "30", "opcoes": [("15", "15 s"), ("30", "30 s"), ("60", "60 s")]},
+        {"id": "coleta", "nome": "Como coletar o peixe", "tipo": "escolha", "padrao": "t",
+         "opcoes": [("t", "Segurar T"), ("guardar", "Guardar a vara e pegar de novo")]},
+        {"id": "segundos_t", "nome": "Coletar: segurar T por", "tipo": "escolha",
+         "padrao": "3", "opcoes": [("0", "Não coletar")] + [(str(n), f"{n} s") for n in range(1, 7)]},
+        {"id": "so_no_jogo", "nome": "Só agir com o Roblox na frente", "tipo": "bool",
+         "padrao": True},
+    ]
+
+    # ------------------------------------------------------------------ passos
+    def executar(self, ctx):
+        aj = ctx.ajustes
+        w, h = ctx.tela()
+        self.esc = h / ALTURA_REF
+        # onde procurar o "!" e o medidor: quase a tela toda, sem as barras de baixo
+        self.area = (int(w * 0.04), int(h * 0.03), int(w * 0.96), int(h * 0.85))
+
+        if aj.get("coleta") == "guardar" and aj.get("slot", "0") == "0":
+            ctx.parar_com_aviso(
+                "Para coletar guardando a vara, escolha em \"Equipar a vara (tecla)\" o número "
+                "do slot onde a vara está (ex.: 1). É essa tecla que guarda e pega a vara.")
+        if aj.get("slot", "0") != "0":
+            ctx.status(f"Equipando a vara (tecla {aj['slot']})…")
+            ctx.tecla(aj["slot"])
+            ctx.esperar(0.8)
+
+        falhas = 0
+        self.sem_mordida = 0          # voltas seguidas sem "!" (decide o que tentar)
+        self.talvez_na_agua = False
+        while True:
+            try:
+                falhas = self.uma_pesca(ctx, falhas)
+            except Parado:
+                raise
+            except Exception:      # um problema inesperado não derruba a pesca toda
+                ctx.registrar("Problema inesperado (continuando):\n" + traceback.format_exc())
+                falhas += 1
+                ctx.esperar(1.5)
+
+    def uma_pesca(self, ctx, falhas):
+        """Uma volta: lançar, esperar o "!", minijogo, coletar. Devolve as falhas seguidas.
+
+        Para não travar NUNCA, ele não confia em cores que mudam com a luz do jogo (água,
+        respingo). Só confia no "!" e no medidor (são da tela do jogo, não mudam). Quando o
+        "!" não vem, cada volta tenta UMA coisa diferente, em rodízio:
+          1ª e 2ª vez: um clique (se a isca estava na água, recolhe; se não, lança)
+          3ª vez: aperta a tecla da vara (se ela saiu da mão, volta)
+        Assim qualquer situação (isca fora, lançamento ignorado, vara guardada) se resolve
+        em no máximo 3 voltas."""
+        aj = ctx.ajustes
+        if falhas >= FALHAS_SEGUIDAS_MAX:
+            ctx.parar_com_aviso(
+                f"Parei: {falhas} voltas seguidas sem nenhum peixe morder (uns 15 min). O jogo "
+                "pode ter caído ou o personagem saiu da beira da água. Confira e aperte Iniciar.")
+
+        achou = {"aviso": False, "medidor": False, "centro": None}
+        if self.talvez_na_agua:
+            # a volta anterior terminou com um clique que pode ter lançado: só espera
+            self.talvez_na_agua = False
+        else:
+            self.lancar(ctx)
+
+        # 1. esperar o "!" (ou o medidor, se o jogo já começar sozinho)
+        def mordeu():
+            achou.update(self.olhar(ctx))
+            return achou["aviso"] or achou["medidor"]
+        if not ctx.esperar_ate(mordeu, float(aj.get("espera_max", 30)),
+                               status="Esperando o \"!\" aparecer", intervalo=0.03):
+            self.sem_mordida += 1
+            n = self.sem_mordida
+            if n % 3 == 0 and aj.get("slot", "0") != "0":
+                ctx.registrar(f"Nada mordeu ({n}ª vez seguida): a vara pode ter saído da mão.")
+                ctx.soltar_tudo()
+                self.trocar_vara(ctx)
+            else:
+                ctx.status("Nada mordeu. Clicando uma vez (recolhe ou lança)…")
+                ctx.registrar(f"Nada mordeu ({n}ª vez seguida). Um clique e espero de novo.")
+                ctx.soltar_tudo()
+                ctx.clicar()
+                ctx.esperar(1.0)
+                self.talvez_na_agua = True
+            return falhas + 1
+        self.sem_mordida = 0
+
+        # 2. clicar no "!" para começar o minijogo
+        if not achou["medidor"]:
+            ctx.status("Peixe! Clicando…")
+            ctx.clicar()
+            if not ctx.esperar_ate(lambda: achou.update(self.olhar(ctx)) or achou["medidor"],
+                                   3.0, intervalo=0.03):
+                ctx.status("O minijogo não começou. Tentando de novo…")
+                ctx.esperar(1.5)
+                return falhas + 1
+
+        # 3. minijogo
+        pegou = self.minijogo(ctx, achou["centro"], cliques=(aj.get("puxar") == "cliques"))
+        if not pegou:
+            # peixe escapou: o macro está funcionando (teve minijogo), então não é "falha"
+            ctx.status("O peixe escapou. Lançando de novo…")
+            ctx.esperar(1.5)
+            return 0
+
+        # 4. coletar
+        ctx.esperar(0.4)
+        self.coletar(ctx)
+        ctx.contar()
+        ctx.status("Peixe pego! Lançando de novo…")
+        ctx.esperar(0.3 if aj.get("coleta") == "guardar" else PAUSA_ENTRE_PESCAS)
+        return 0
+
+    def coletar(self, ctx):
+        """Coleta o peixe: segurando T, ou guardando a vara (o jogo coleta sozinho) e
+        pegando ela de novo com a tecla do slot."""
+        aj = ctx.ajustes
+        if aj.get("coleta") == "guardar":
+            slot = aj.get("slot", "0")
+            ctx.status(f"Coletando: guardando a vara (tecla {slot})…")
+            ctx.tecla(slot)
+            ctx.esperar(TEMPO_VARA_GUARDADA)
+            ctx.status(f"Pegando a vara de novo (tecla {slot})…")
+            ctx.tecla(slot)
+            ctx.esperar(TEMPO_EQUIPAR)
+            return
+        segundos = float(aj.get("segundos_t", "3"))
+        if segundos > 0:
+            ctx.status(f"Coletando (segurando T por {segundos:.0f} s)…")
+            ctx.segurar_tecla("t", segundos)
+
+    def lancar(self, ctx):
+        ctx.status("Lançando a vara…")
+        if ctx.ajustes.get("lancar") == "segurar":
+            ctx.segurar(1.0)
+        else:
+            ctx.clicar()
+        ctx.esperar(0.5)
+
+    def trocar_vara(self, ctx):
+        """Aperta a tecla do slot UMA vez: se a vara estava fora da mão, volta; se estava na
+        mão, sai (e 3 voltas depois volta de novo)."""
+        slot = ctx.ajustes.get("slot", "0")
+        ctx.status(f"Apertando a tecla da vara ({slot})…")
+        ctx.tecla(slot)
+        ctx.esperar(TEMPO_EQUIPAR)
+
+    # ------------------------------------------------------------------ visão
+    def olhar(self, ctx):
+        """Uma olhada na área grande: tem "!"? tem medidor? onde?"""
+        e2 = self.esc * self.esc
+        img = ctx.foto_area(*self.area)
+        bloco = max(6, round(24 * self.esc / 3) * 3)
+        a = ctx.procurar(img, *AMARELO_AVISO, passo=3, bloco=bloco)
+        g = ctx.procurar(img, *VERDE, passo=3)
+        medidor = g["n"] >= 1200 * e2
+        return {"aviso": (a["dens"] >= DENSIDADE_AVISO and not medidor),
+                "medidor": medidor, "centro": (g["x"], g["y"]) if medidor else None}
+
+    def minijogo(self, ctx, centro, cliques=False):
+        """Segura no verde, solta no vermelho. Devolve True quando o peixe foi pego."""
+        e, e2 = self.esc, self.esc * self.esc
+        meia_l, meia_a = 220 * e, 170 * e          # caixa em volta do medidor
+        lado_l, baixo = 350 * e, 220 * e            # foto maior: pega também as teclas A/D
+        bloco = max(6, round(24 * e / 2) * 2)
+        proxima_tecla = 0.0
+        tecla_presa, soltar_tecla_em = None, 0.0
+        verde_max = 0
+        cx, cy = centro
+        inicio = time.perf_counter()
+        ultimo_vermelho = -10.0
+        sumiu_desde = parado_desde = x_anterior = None
+        proximo_clique = 0.0
+        dourado_seguido = 0
+        self.viu_dourado = False
+        try:
+            while time.perf_counter() - inicio < TEMPO_MAX_MINIJOGO:
+                agora = time.perf_counter()
+                ctx.aguardar_jogo()
+                foto = ctx.foto_area(cx - lado_l, cy - meia_a, cx + lado_l, cy + baixo)
+                ox, oy = foto.x, foto.y               # canto da foto na tela
+                img = foto.recorte(int(cx - meia_l - ox), int(cy - meia_a - oy),
+                                   int(cx + meia_l - ox), int(cy + meia_a - oy))
+
+                # teclas A/D: quadradinho claro à esquerda (A) ou à direita (D), abaixo do centro.
+                # A tecla fica apertada TEMPO_TECLA (um toque de 0 ms o Roblox pode não ver)
+                # e o botão do mouse continua como está (segurando na fase azul/verde).
+                if tecla_presa and agora >= soltar_tecla_em:
+                    ctx.soltar_tecla(tecla_presa)
+                    tecla_presa = None
+                if agora >= proxima_tecla and not tecla_presa:
+                    y1, y2 = int(cy + 60 * e - oy), int(cy + baixo - oy)
+                    for tecla, x1, x2 in (("a", cx - lado_l, cx - 200 * e),
+                                          ("d", cx + 200 * e, cx + lado_l)):
+                        lado = foto.recorte(int(x1 - ox), y1, int(x2 - ox), y2)
+                        # tecla acesa = quadradinho claro + anel amarelo em volta (neve não tem anel)
+                        if (ctx.procurar(lado, *TECLA, passo=2, bloco=bloco)["dens"] >= DENSIDADE_TECLA
+                                and ctx.procurar(lado, *ANEL_TECLA, passo=2)["n"] >= 60 * e2):
+                            ctx.apertar_tecla(tecla)
+                            tecla_presa, soltar_tecla_em = tecla, agora + TEMPO_TECLA
+                            ctx.registrar(f"Minijogo: apertei {tecla.upper()}")
+                            proxima_tecla = agora + INTERVALO_TECLA
+                            break
+                verm = ctx.procurar(img, *VERMELHO_VIVO, passo=2)
+                verde = ctx.procurar(img, *VERDE, passo=2)
+                escuro = ctx.procurar(img, *VERDE_ESCURO, passo=2)
+                vermelho = verm["n"] >= 60 * e2
+                na_tela = vermelho or verde["n"] >= 400 * e2 or escuro["n"] >= 150 * e2
+                if vermelho:
+                    ultimo_vermelho = agora
+
+                # segue o medidor (a câmera balança). Só confia no centro quando o arco verde
+                # está quase inteiro: com parte dele escura/azul o centro ficaria torto.
+                verde_max = max(verde_max, verde["n"])
+                if verde["x"] is not None and verde["n"] >= 0.7 * verde_max and verde["n"] >= 400 * e2:
+                    cx, cy = verde["x"], verde["y"]
+
+                # fim: medidor sumiu, ou ponteiro parado (peixe dourado)
+                if not na_tela:
+                    sumiu_desde = sumiu_desde or agora
+                    if agora - sumiu_desde > TEMPO_SUMIDO_FIM:
+                        # pegou só se o peixe ainda estava dourado logo antes de o medidor sumir
+                        return self.viu_dourado
+                else:
+                    sumiu_desde = None
+                # peixe dourado = pegou. Só vale o peixe do MEIO do medidor (abaixo do arco),
+                # bem cheio de amarelo, em 3 olhadas seguidas, e ainda dourado no fim.
+                ouro = ctx.procurar(img, *AMARELO_AVISO, passo=2, bloco=bloco)
+                dourado_agora = (ouro["dens"] >= DENSIDADE_DOURADO
+                                 and abs(ouro["bx"] - cx) <= 80 * e
+                                 and 95 * e <= ouro["by"] - cy <= 200 * e)
+                dourado_seguido = dourado_seguido + 1 if dourado_agora else 0
+                if dourado_seguido >= 3 and not self.viu_dourado:
+                    ctx.registrar("Peixe ficou dourado (pegou).")
+                    self.viu_dourado = True
+                x = ctx.procurar(img, *BRANCO, passo=2)["x"]
+                if x is not None and x_anterior is not None and abs(x - x_anterior) < 1.5:
+                    parado_desde = parado_desde or agora
+                    if agora - parado_desde > 0.7 and agora - inicio > 2 and self.viu_dourado:
+                        ctx.soltar()
+                        ctx.status("Peixe dourado! Esperando o medidor sumir…")
+                        ctx.esperar_ate(lambda: not self.olhar(ctx)["medidor"], 5,
+                                        intervalo=0.1)
+                        return True
+                else:
+                    parado_desde = None
+                x_anterior = x
+
+                if agora - ultimo_vermelho < SEGURANCA_VERMELHO:
+                    ctx.soltar()
+                    ctx.status("Minijogo: vermelho, soltando…")
+                elif cliques:
+                    ctx.soltar()
+                    if agora >= proximo_clique:
+                        ctx.clicar()
+                        proximo_clique = agora + 1 / CLIQUES_POR_SEGUNDO
+                    ctx.status("Minijogo: verde, clicando…")
+                else:
+                    ctx.apertar()
+                    ctx.status("Minijogo: verde, segurando…")
+                ctx.esperar(0.02)
+            return False
+        finally:
+            if tecla_presa:
+                ctx.soltar_tecla(tecla_presa)
+            ctx.soltar()

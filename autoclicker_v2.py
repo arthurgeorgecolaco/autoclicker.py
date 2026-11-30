@@ -30,6 +30,7 @@ import random
 import sys
 import threading
 import time
+import traceback
 import tkinter as tk
 import tkinter.font as tkfont
 from datetime import datetime
@@ -41,6 +42,9 @@ except ImportError:
     print("A biblioteca pynput não está instalada.")
     print("Rode no terminal:  python -m pip install pynput")
     sys.exit(1)
+
+import visao
+import tarefas as tf
 
 try:
     import winsound  # só existe no Windows
@@ -59,7 +63,7 @@ MAX_PAUSA_MACRO = 600       # numa gravação, esperas maiores que 10 min são e
 
 # Opções mostradas na aba Opções: (valor, texto)
 OPCOES_ATRASO = [(0, "Imediato"), (3, "3 s"), (5, "5 s"), (10, "10 s")]
-OPCOES_LIMITE = [(0, "Nunca"), (30, "30 s"), (60, "1 min"), (300, "5 min"), (1800, "30 min")]
+OPCOES_LIMITE = [(0, "Só no Esc"), (30, "30 s"), (60, "1 min"), (300, "5 min"), (1800, "30 min")]
 OPCOES_VEL_MACRO = [(0.5, "0,5×"), (1.0, "1×"), (2.0, "2×"), (4.0, "4×")]
 
 # Valores usados na primeira vez que o programa abre.
@@ -90,6 +94,7 @@ PADRAO = {
     "macro_infinito": False,
     "macro_repeticoes": 1,
     "perfis": {},               # configurações salvas com nome
+    "tarefa_atual": "",         # última tarefa escolhida na aba Tarefas
 }
 
 # O que cada "perfil" guarda (só as opções de clique, não os atalhos)
@@ -284,6 +289,7 @@ def sanear_config(cfg):
         for a in atalhos:
             cfg[a] = p[a]
     perfis = cfg["perfis"] if isinstance(cfg["perfis"], dict) else {}
+    cfg["tarefa_atual"] = str(cfg["tarefa_atual"])[:60]
     cfg["perfis"] = {str(n)[:40]: v for n, v in list(perfis.items())[:50] if isinstance(v, dict)}
     return cfg
 
@@ -505,6 +511,7 @@ class Executor:
         self.parar()
         self.contagem, self.passo, self.total_passos = 0, 0, 0
         self.concluido, self.motivo, self.erro = False, "", None
+        self.status, self.aviso = "", ""
         self._pausa_total = 0.0
         self._parar.clear()
         self._ativo.set()
@@ -516,6 +523,26 @@ class Executor:
 
     def iniciar_gravacao(self, eventos, repeticoes, velocidade):
         self._comecar(self._laco_gravacao, (eventos, repeticoes, velocidade))
+
+    def iniciar_tarefa(self, tarefa, ctx):
+        self._comecar(self._laco_tarefa, (tarefa, ctx))
+
+    def _laco_tarefa(self, tarefa, ctx):
+        try:
+            tarefa.executar(ctx)
+            self.concluido, self.motivo = True, "fim"
+            ctx.registrar("FIM: a tarefa terminou sozinha.")
+        except tf.Parado as e:
+            if e.motivo in ("aviso", "tempo"):
+                self.concluido, self.motivo, self.aviso = True, e.motivo, e.texto
+            ctx.registrar({"parado": "FIM: você parou (Esc ou botão Parar).",
+                           "tempo": "FIM: acabou o limite de tempo da aba Opções."}.get(
+                               e.motivo, f"FIM: {e.texto}"))
+        except Exception as e:
+            self.erro = f"{type(e).__name__}: {e}"
+            ctx.registrar("ERRO:\n" + traceback.format_exc())
+        finally:
+            ctx.soltar_tudo()
 
     def pausar(self):
         self._ativo.clear()
@@ -1110,6 +1137,93 @@ class _Numero:
         self.m.agendar()
 
 
+class Ensinador(tk.Toplevel):
+    """Tela cheia com a 'foto' do jogo: você arrasta para marcar a área e clica na cor."""
+
+    def __init__(self, raiz, img, alvo, ao_terminar):
+        super().__init__(raiz)
+        self.img, self.alvo, self.ao_terminar = img, alvo, ao_terminar
+        self.overrideredirect(True)
+        self.attributes("-topmost", True)
+        self.geometry(f"{img.w}x{img.h}+0+0")
+        self.configure(bg="#000000", cursor="crosshair")
+        self.foto = tk.PhotoImage(data=visao.para_ppm(img))
+        self.cv = tk.Canvas(self, width=img.w, height=img.h, highlightthickness=0, bd=0,
+                            bg="#000000", cursor="crosshair")
+        self.cv.pack()
+        self.cv.create_image(0, 0, anchor="nw", image=self.foto)
+        self.etapa = "regiao"
+        self.inicio = None
+        self.regiao = None
+        self._ret = None
+        self.cv.bind("<ButtonPress-1>", self._apertou)
+        self.cv.bind("<B1-Motion>", self._arrastou)
+        self.cv.bind("<ButtonRelease-1>", self._soltou)
+        self.bind("<Escape>", lambda e: self._fim(None))
+        if alvo.get("tipo") == "ponto":
+            self.etapa = "ponto"
+            self._faixa(f"Clique em: {alvo['nome']}",
+                        f"{alvo.get('dica', 'Clique no lugar exato').rstrip('.')}.  Esc cancela.")
+        else:
+            self._faixa(f"Arraste para marcar a área de: {alvo['nome']}",
+                        "Marque um retângulo justo em volta do que deve ser vigiado.  Esc cancela.")
+        self.after(50, self.focus_force)
+
+    def _faixa(self, titulo, sub):
+        self.cv.delete("faixa")
+        w = self.img.w
+        largura = min(px(720), w - px(40))
+        x1, y1 = (w - largura) / 2, px(24)
+        retangulo_arredondado(self.cv, x1, y1, x1 + largura, y1 + px(70), px(14),
+                              fill=COR["painel"], outline=COR["destaque"], width=2, tags="faixa")
+        self.cv.create_text(w / 2, y1 + px(24), text=titulo, fill=COR["texto"],
+                            font=fonte(13, "bold", True), tags="faixa")
+        self.cv.create_text(w / 2, y1 + px(50), text=sub, fill=COR["suave"], font=fonte(9),
+                            tags="faixa")
+
+    def _apertou(self, e):
+        if self.etapa == "regiao":
+            self.inicio = (e.x, e.y)
+            if self._ret:
+                self.cv.delete(self._ret)
+            self._ret = self.cv.create_rectangle(e.x, e.y, e.x, e.y, outline=COR["verde"], width=2)
+
+    def _arrastou(self, e):
+        if self.etapa == "regiao" and self.inicio and self._ret:
+            self.cv.coords(self._ret, self.inicio[0], self.inicio[1], e.x, e.y)
+
+    def _soltou(self, e):
+        if self.etapa == "ponto":
+            self._fim({"ponto": [e.x + self.img.x, e.y + self.img.y]})
+        elif self.etapa == "regiao" and self.inicio:
+            x1, x2 = sorted((self.inicio[0], e.x))
+            y1, y2 = sorted((self.inicio[1], e.y))
+            self.inicio = None
+            if x2 - x1 < 4 or y2 - y1 < 4:
+                self._faixa("Área pequena demais. Arraste de novo.",
+                            "Segure o botão e arraste para formar um retângulo.  Esc cancela.")
+                return
+            self.regiao = (x1, y1, x2, y2)
+            self.etapa = "cor"
+            self._faixa("Agora clique na cor que deve ser procurada",
+                        "Clique dentro do retângulo verde, bem em cima da cor.  Esc cancela.")
+        elif self.etapa == "cor":
+            x1, y1, x2, y2 = self.regiao
+            if not (x1 <= e.x < x2 and y1 <= e.y < y2):
+                self._faixa("Clique dentro do retângulo verde",
+                            "A cor precisa estar dentro da área marcada.  Esc cancela.")
+                return
+            cor = self.img.cor_media(e.x, e.y)
+            fracao, _ = visao.analisar_cor(self.img.recorte(x1, y1, x2, y2), cor, 40)
+            self._fim({"regiao": [x1 + self.img.x, y1 + self.img.y, x2 + self.img.x, y2 + self.img.y],
+                       "cor": list(cor), "fracao_ref": round(max(fracao, 0.001), 4),
+                       "tolerancia": 40})
+
+    def _fim(self, resultado):
+        self.destroy()
+        self.ao_terminar(resultado)
+
+
 # =====================================================================
 # APLICATIVO (a janela)
 # =====================================================================
@@ -1137,6 +1251,10 @@ class App:
         self._resumo = None               # frase mostrada embaixo do mostrador
         self._t_ciclo = time.perf_counter()
         self.controles = []               # o que fica travado durante a execução
+        self.tarefas, self._erros_tarefas = tf.carregar_tarefas()
+        self._controles_tarefa = []       # controles da aba Tarefas (refeitos ao trocar)
+        self._tarefa_rodando = None
+        self._ensinando = False
 
         self._configurar_janela()
         self._montar_interface()
@@ -1239,7 +1357,8 @@ class App:
         self._montar_painel(esquerda)
 
         self.abas = Abas(direita, [("clicar", "Clicar"), ("gravador", "Gravador"),
-                                   ("perfis", "Perfis"), ("opcoes", "Opções")], self._ir_para)
+                                   ("tarefas", "Tarefas"), ("perfis", "Perfis"),
+                                   ("opcoes", "Opções")], self._ir_para)
         self.abas.pack(fill="x", pady=(0, px(18)))
 
         # Páginas (uma por aba)
@@ -1247,7 +1366,8 @@ class App:
         self.area_paginas.pack(fill="both", expand=True)
         self.paginas = {}
         for chave, montar in (("clicar", self._montar_clicar), ("gravador", self._montar_gravador),
-                              ("perfis", self._montar_perfis), ("opcoes", self._montar_opcoes)):
+                              ("tarefas", self._montar_tarefas), ("perfis", self._montar_perfis),
+                              ("opcoes", self._montar_opcoes)):
             quadro = tk.Frame(self.area_paginas, bg=COR["fundo"])
             montar(quadro)
             self.paginas[chave] = quadro
@@ -1476,6 +1596,222 @@ class App:
         self._rotulo(linha, "ou clique duas vezes no perfil", cor="fraco", tamanho=8).pack(
             side="left", padx=(px(4), 0))
 
+    # ---- aba Tarefas
+    def _montar_tarefas(self, pagina):
+        s = self._secao(pagina, "Tarefa")
+        self.lista_tarefas = self._lista(s, 2)
+        self.lista_tarefas.pack(fill="x", pady=(px(4), 0))
+        self.lista_tarefas.bind("<<ListboxSelect>>", lambda e: self._escolheu_tarefa())
+        self.lbl_desc_tarefa = self._rotulo(s, "", cor="suave", tamanho=9)
+        self.lbl_desc_tarefa.config(wraplength=px(460), justify="left")
+        self.lbl_desc_tarefa.pack(anchor="w", pady=(px(6), 0))
+
+        s = self._secao(pagina, "Ensinar ao programa")
+        self.quadro_alvos = tk.Frame(s, bg=COR["fundo"])
+        self.quadro_alvos.pack(fill="x")
+
+        s = self._secao(pagina, "Ajustes", ultimo=True)
+        self.quadro_ajustes = tk.Frame(s, bg=COR["fundo"])
+        self.quadro_ajustes.pack(fill="x")
+
+        self._ids_tarefas = sorted(self.tarefas, key=lambda i: self.tarefas[i].nome.lower())
+        for i in self._ids_tarefas:
+            t = self.tarefas[i]
+            self.lista_tarefas.insert("end", f"  {t.nome}   ({t.jogo})")
+        if self._ids_tarefas:
+            atual = self.cfg["tarefa_atual"]
+            indice = self._ids_tarefas.index(atual) if atual in self._ids_tarefas else 0
+            self.lista_tarefas.selection_set(indice)
+        self._mostrar_tarefa()
+
+    def _tarefa_escolhida(self):
+        sel = self.lista_tarefas.curselection()
+        if sel and sel[0] < len(self._ids_tarefas):
+            return self.tarefas[self._ids_tarefas[sel[0]]]
+        return None
+
+    def _escolheu_tarefa(self):
+        t = self._tarefa_escolhida()
+        if t:
+            self.cfg["tarefa_atual"] = t.id
+        self._mostrar_tarefa()
+
+    def _dados_tarefa(self, t):
+        return tf.ler_dados(t.id)
+
+    def _ajustes_tarefa(self, t):
+        salvos = self._dados_tarefa(t)["ajustes"]
+        ajustes = t.ajustes_padrao()
+        for p in t.parametros:
+            v = salvos.get(p["id"])
+            if p["tipo"] == "escolha" and v in [o[0] for o in p["opcoes"]]:
+                ajustes[p["id"]] = v
+            elif p["tipo"] == "bool" and isinstance(v, bool):
+                ajustes[p["id"]] = v
+        return ajustes
+
+    def _alvos_faltando(self, t):
+        alvos = self._dados_tarefa(t)["alvos"]
+        return [a for a in t.alvos_necessarios(self._ajustes_tarefa(t))
+                if not tf.alvo_valido(alvos.get(a["id"]))]
+
+    def _mostrar_tarefa(self):
+        """(Re)monta as linhas de 'Ensinar' e 'Ajustes' da tarefa escolhida."""
+        for w in self._controles_tarefa:
+            if w in self.controles:
+                self.controles.remove(w)
+        self._controles_tarefa = []
+        for quadro in (self.quadro_alvos, self.quadro_ajustes):
+            for filho in quadro.winfo_children():
+                filho.destroy()
+
+        t = self._tarefa_escolhida()
+        if not t:
+            texto = "Nenhuma tarefa encontrada na pasta tarefas."
+            if self._erros_tarefas:
+                texto += " Erros: " + "; ".join(self._erros_tarefas)
+            self.lbl_desc_tarefa.config(text=texto)
+            return
+        texto = t.descricao
+        if self._erros_tarefas:
+            texto += "  (Arquivos com erro: " + "; ".join(self._erros_tarefas) + ")"
+        self.lbl_desc_tarefa.config(text=texto)
+
+        n0 = len(self.controles)
+        dados = self._dados_tarefa(t)
+        ajustes = self._ajustes_tarefa(t)
+        necessarios = t.alvos_necessarios(ajustes)
+        for i, alvo in enumerate(necessarios):
+            linha = self._linha(self.quadro_alvos, alvo["nome"], dica=alvo.get("dica"),
+                                separador=i < len(necessarios) - 1)
+            pronto = tf.alvo_valido(dados["alvos"].get(alvo["id"]))
+            b = Botao(linha, "Refazer" if pronto else "Ensinar",
+                      lambda a=alvo: self._ensinar_alvo(a),
+                      estilo="secundario" if pronto else "primario", tamanho=9, padx=12, pady=5)
+            b.pack(side="right")
+            self.controles.append(b)
+            self._rotulo(linha, "✓ pronto" if pronto else "falta ensinar",
+                         cor="verde" if pronto else "amarelo", tamanho=9).pack(
+                side="right", padx=(0, px(10)))
+
+        if not necessarios:
+            aviso = self._rotulo(self.quadro_alvos, getattr(t, "sem_alvos", "Nada para ensinar."),
+                                 cor="verde", tamanho=9)
+            aviso.config(wraplength=px(440), justify="left")
+            aviso.pack(anchor="w", pady=(px(2), px(4)))
+
+        for i, p in enumerate(t.parametros):
+            linha = self._linha(self.quadro_ajustes, p["nome"], separador=i < len(t.parametros) - 1)
+            if p["tipo"] == "escolha":
+                var = tk.StringVar(value=str(ajustes[p["id"]]))
+                self._segmentado(linha, [(str(v), txt) for v, txt in p["opcoes"]], var,
+                                 lambda k, pid=p["id"]: self._mudou_ajuste_tarefa(pid, k),
+                                 padx=8).pack(side="right")
+            elif p["tipo"] == "bool":
+                var = tk.BooleanVar(value=bool(ajustes[p["id"]]))
+                self._interruptor(linha, var, lambda pid=p["id"], v=var: self._mudou_ajuste_tarefa(
+                    pid, v.get())).pack(side="right")
+            linha.var = var   # mantém a variável viva enquanto a linha existir
+        self._controles_tarefa = self.controles[n0:]
+        if self.estado != "parado":
+            self._pintar_estado()
+
+    def _mudou_ajuste_tarefa(self, pid, valor):
+        t = self._tarefa_escolhida()
+        if not t:
+            return
+        dados = self._dados_tarefa(t)
+        dados["ajustes"][pid] = valor
+        try:
+            tf.salvar_dados(t.id, dados)
+        except OSError as e:
+            self._mensagem(f"Não consegui salvar o ajuste: {e}", "erro")
+        # alguns ajustes mudam o que precisa ser ensinado (ex.: tipo de minijogo)
+        self.root.after_idle(self._mostrar_tarefa)
+
+    # ---- ensinar (foto da tela + marcar área e cor)
+    def _ensinar_alvo(self, alvo):
+        if self.estado != "parado" or self._ensinando:
+            return
+        self._ensinando = True
+        self.root.withdraw()
+        aviso = tk.Toplevel(self.root)
+        aviso.overrideredirect(True)
+        aviso.attributes("-topmost", True)
+        aviso.configure(bg=COR["destaque"])
+        lbl = tk.Label(aviso, bg=COR["painel"], fg=COR["texto"], font=fonte(11, "bold", True),
+                       padx=px(20), pady=px(12), justify="center")
+        lbl.pack(padx=2, pady=2)
+        self._aviso_captura = (aviso, lbl)
+        self._contar_captura(alvo, 5)
+
+    def _contar_captura(self, alvo, n):
+        aviso, lbl = self._aviso_captura
+        if n <= 0:
+            aviso.destroy()
+            self.root.after(250, lambda: self._capturar_para_ensinar(alvo))
+            return
+        lbl.config(text=f"Abra o jogo e deixe aparecer: {alvo['quando']}\n"
+                        f"A foto da tela será tirada em {n} s")
+        aviso.update_idletasks()
+        x = (self.root.winfo_screenwidth() - aviso.winfo_reqwidth()) // 2
+        aviso.geometry(f"+{max(x, 0)}+{px(16)}")
+        self.root.after(1000, lambda: self._contar_captura(alvo, n - 1))
+
+    def _capturar_para_ensinar(self, alvo):
+        try:
+            img = visao.capturar_tela()
+        except Exception as e:
+            self._ensinado(alvo, None, erro=f"Não consegui tirar a foto da tela: {e}")
+            return
+        Ensinador(self.root, img, alvo, lambda r: self._ensinado(alvo, r))
+
+    def _ensinado(self, alvo, resultado, erro=None):
+        self._ensinando = False
+        self.root.deiconify()
+        self.root.attributes("-topmost", bool(self.cfg["no_topo"]))
+        if erro:
+            self._mensagem(erro, "erro", 10)
+            return
+        if resultado is None:
+            self._mensagem("Ensino cancelado.")
+            return
+        t = self._tarefa_escolhida()
+        dados = self._dados_tarefa(t)
+        dados["alvos"][alvo["id"]] = resultado
+        try:
+            tf.salvar_dados(t.id, dados)
+        except OSError as e:
+            self._mensagem(f"Não consegui salvar: {e}", "erro", 10)
+            return
+        self._mostrar_tarefa()
+        if "ponto" in resultado:
+            x, y = resultado["ponto"]
+            self._mensagem(f"“{alvo['nome']}” ensinado: ponto {x}, {y} da tela.", "ok", 8)
+            return
+        r, g, b = resultado["cor"]
+        if resultado["fracao_ref"] < 0.01:
+            self._mensagem(f"“{alvo['nome']}” salvo, mas a cor quase não aparece na área. "
+                           "Se não funcionar, refaça com um retângulo mais justo.", "aviso", 10)
+        else:
+            self._mensagem(f"“{alvo['nome']}” ensinado: cor RGB {r}, {g}, {b}.", "ok", 8)
+
+    def _iniciar_tarefa(self):
+        t = self._tarefa_escolhida()
+        if not t:
+            self._mensagem("Escolha uma tarefa na lista.", "erro")
+            return
+        faltam = self._alvos_faltando(t)
+        if faltam:
+            self._mensagem("Ensine antes de iniciar: " + ", ".join(a["nome"] for a in faltam) + ".",
+                           "erro", 8)
+            return
+        self.trabalho = "tarefa"
+        self._tarefa_rodando = t
+        salvar_config(self.cfg)
+        self.root.focus_set()
+        self._comecar_contagem(retomar=False)
+
     # ---- aba Opções
     def _montar_opcoes(self, pagina):
         s = self._secao(pagina, "Início e fim")
@@ -1647,7 +1983,7 @@ class App:
         if e == "gravando":
             m.legenda_curta = "eventos gravados"
         else:
-            m.legenda_curta = "repetições" if self.trabalho == "gravacao" else "ações"
+            m.legenda_curta = self._unidade()
         if e not in ("rodando", "pausado", "contando"):
             m.progresso = None
         m.agendar()
@@ -1668,6 +2004,14 @@ class App:
     def _texto_resumo(self):
         """Frase embaixo do mostrador dizendo o que vai acontecer ao iniciar."""
         c = self.cfg
+        if self.pagina == "tarefas":
+            t = self._tarefa_escolhida()
+            if not t:
+                return "Nenhuma tarefa encontrada na pasta tarefas."
+            faltam = self._alvos_faltando(t)
+            if faltam:
+                return f"Ensine {len(faltam)} item(ns) abaixo antes de iniciar."
+            return f"{t.nome} ({t.jogo}) pronta. Inicie e clique na janela do jogo."
         if self.pagina == "gravador":
             g = self._gravacao_escolhida()
             if not g:
@@ -1975,7 +2319,7 @@ class App:
 
     # ------------------------------------------------------- gravação
     def alternar_gravacao(self):
-        if self.capturando:
+        if self.capturando or self._ensinando:
             return
         if self.estado == "gravando":
             self._parar_gravacao()
@@ -2018,7 +2362,7 @@ class App:
 
     # ------------------------------------------------------- ações
     def alternar(self):
-        if self.capturando or self.estado == "gravando":
+        if self.capturando or self._ensinando or self.estado == "gravando":
             return
         if self.estado == "parado":
             self.iniciar()
@@ -2033,7 +2377,17 @@ class App:
         elif self.estado == "pausado":
             self._comecar_contagem(retomar=True)
 
+    def _unidade(self):
+        if self.trabalho == "gravacao":
+            return "repetições"
+        if self.trabalho == "tarefa" and self._tarefa_rodando:
+            return self._tarefa_rodando.unidade
+        return "ações"
+
     def iniciar(self):
+        if self.pagina == "tarefas":
+            self._iniciar_tarefa()
+            return
         if self.pagina == "gravador":
             self._iniciar_gravacao_salva()
             return
@@ -2087,7 +2441,7 @@ class App:
         self.lbl_numero.config(text=formatar_milhar(total), fg=COR["texto"])
         self._mostrar_legenda_parado()
         self._som("fim")
-        unidade = "repetições" if self.trabalho == "gravacao" else "ações"
+        unidade = self._unidade()
         self._mensagem(f"Parado. Total: {formatar_milhar(total)} {unidade}.")
 
     def _comecar_contagem(self, retomar):
@@ -2102,7 +2456,9 @@ class App:
         if self._restante <= 0:
             self._fim_contagem()
             return
-        if self.trabalho == "gravacao":
+        if self.trabalho == "tarefa":
+            dica = "Clique na janela do jogo"
+        elif self.trabalho == "gravacao":
             dica = "Deixe a tela pronta para a gravação"
         elif self.cfg["modo"] == "mouse":
             dica = ("Leve o mouse até o ponto fixo" if self.cfg["posicao"] == "fixa"
@@ -2137,6 +2493,12 @@ class App:
             return
         self._som("inicio")
 
+        if self.trabalho == "tarefa":
+            t = self._tarefa_rodando
+            ctx = tf.Contexto(self.executor, t, self._dados_tarefa(t)["alvos"],
+                              self._ajustes_tarefa(t), self.cfg["limite_segundos"])
+            self.executor.iniciar_tarefa(t, ctx)
+            return
         if self.trabalho == "gravacao":
             repeticoes = None if self.cfg["macro_infinito"] else self.cfg["macro_repeticoes"]
             self.executor.iniciar_gravacao(self._eventos_em_uso, repeticoes,
@@ -2213,6 +2575,8 @@ class App:
     # ------------------------------------------------ ciclo (a cada 30 ms)
     def _progresso(self, ex):
         """Fração concluída (0 a 1) para o mostrador, ou None quando não há fim definido."""
+        if self.trabalho == "tarefa":
+            return None
         if self.trabalho == "gravacao":
             if self.cfg["macro_infinito"]:
                 return None
@@ -2257,16 +2621,23 @@ class App:
                 self._mensagem(f"Erro ao executar: {ex.erro}", "erro", 10)
             elif ex.concluido:
                 total = ex.contagem
-                unidade = "repetições" if self.trabalho == "gravacao" else "ações"
-                if ex.motivo == "tempo":
+                unidade = self._unidade()
+                if ex.motivo == "aviso":
+                    texto = ex.aviso
+                elif ex.motivo == "tempo":
                     texto = f"Tempo limite atingido. {formatar_milhar(total)} {unidade}."
+                    if self.trabalho == "tarefa":
+                        texto = (f"Parei pelo limite de tempo da aba Opções ({formatar_milhar(total)} "
+                                 f"{unidade}). Para não parar, mude \u201cParar sozinho após\u201d para \u201cSó no Esc\u201d.")
                 else:
                     texto = f"Concluído! {formatar_milhar(total)} {unidade}."
                 self.parar()
-                self._mensagem(texto, "ok", 8)
+                self._mensagem(texto, "aviso" if ex.motivo == "aviso" else "ok", 12)
             elif ex.cursor_bloqueado:
                 self.lbl_legenda.config(text="O cursor está sobre o AutoClicker. Leve-o até onde quer clicar.",
                                         fg=COR["amarelo"])
+            elif self.trabalho == "tarefa":
+                self.lbl_legenda.config(text=ex.status or "Rodando…", fg=COR["suave"])
             elif self.trabalho == "gravacao":
                 alvo = ("∞" if self.cfg["macro_infinito"] else str(self.cfg["macro_repeticoes"]))
                 self.lbl_legenda.config(
