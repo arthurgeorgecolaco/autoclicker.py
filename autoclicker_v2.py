@@ -1357,8 +1357,8 @@ class App:
         self._montar_painel(esquerda)
 
         self.abas = Abas(direita, [("clicar", "Clicar"), ("gravador", "Gravador"),
-                                   ("tarefas", "Tarefas"), ("perfis", "Perfis"),
-                                   ("opcoes", "Opções")], self._ir_para)
+                                   ("tarefas", "Tarefas"), ("recomendado", "Ideal"),
+                                   ("perfis", "Perfis"), ("opcoes", "Opções")], self._ir_para)
         self.abas.pack(fill="x", pady=(0, px(18)))
 
         # Páginas (uma por aba)
@@ -1366,7 +1366,8 @@ class App:
         self.area_paginas.pack(fill="both", expand=True)
         self.paginas = {}
         for chave, montar in (("clicar", self._montar_clicar), ("gravador", self._montar_gravador),
-                              ("tarefas", self._montar_tarefas), ("perfis", self._montar_perfis),
+                              ("tarefas", self._montar_tarefas),
+                              ("recomendado", self._montar_recomendado), ("perfis", self._montar_perfis),
                               ("opcoes", self._montar_opcoes)):
             quadro = tk.Frame(self.area_paginas, bg=COR["fundo"])
             montar(quadro)
@@ -1455,6 +1456,8 @@ class App:
         self.pagina = chave
         if chave == "gravador":
             self._atualizar_lista_gravacoes()
+        if chave == "recomendado":
+            self._mostrar_recomendado()
         if self.estado == "parado":
             self._mostrar_legenda_parado()
         self._pintar_estado()
@@ -1811,6 +1814,92 @@ class App:
         salvar_config(self.cfg)
         self.root.focus_set()
         self._comecar_contagem(retomar=False)
+
+    # ---- aba Ideal (configurações recomendadas)
+    # Opções do próprio AutoClicker recomendadas para tarefas de jogo
+    RECOMENDADO_APP = {
+        "atraso": (5, "Começar", "5 s para você trocar para o jogo depois de apertar Iniciar."),
+        "limite_segundos": (0, "Parar sozinho após", "Só no Esc: para rodar por horas."),
+    }
+
+    def _montar_recomendado(self, pagina):
+        self.lbl_rec_titulo = self._rotulo(pagina, "", cor="suave", tamanho=9)
+        self.lbl_rec_titulo.config(wraplength=px(460), justify="left")
+        self.lbl_rec_titulo.pack(anchor="w", pady=(0, px(6)))
+        s = self._secao(pagina, "Ajustes recomendados")
+        self.quadro_rec = tk.Frame(s, bg=COR["fundo"])
+        self.quadro_rec.pack(fill="x")
+        b = Botao(s, "Aplicar recomendadas", self._aplicar_recomendado, estilo="primario",
+                  tamanho=10, padx=16, pady=7)
+        b.pack(anchor="e", pady=(px(8), 0))
+        self.controles.append(b)
+        s = self._secao(pagina, "Deixe o jogo assim", ultimo=True)
+        self.lbl_dicas = self._rotulo(s, "", cor="suave", tamanho=9)
+        self.lbl_dicas.config(wraplength=px(460), justify="left")
+        self.lbl_dicas.pack(anchor="w")
+        self._mostrar_recomendado()
+
+    def _texto_opcao(self, p, valor):
+        if p["tipo"] == "bool":
+            return "Ligado" if valor else "Desligado"
+        return dict((str(v), t) for v, t in p["opcoes"]).get(str(valor), str(valor))
+
+    def _mostrar_recomendado(self):
+        if not hasattr(self, "quadro_rec"):
+            return
+        for filho in self.quadro_rec.winfo_children():
+            filho.destroy()
+        t = self._tarefa_escolhida() if hasattr(self, "lista_tarefas") else None
+        linhas = []          # (nome, por quê, recomendado em texto, igual?)
+        if t:
+            self.lbl_rec_titulo.config(text=f"Para a tarefa “{t.nome}” ({t.jogo}). Mude a tarefa "
+                                            "na aba Tarefas.")
+            ajustes = self._ajustes_tarefa(t)
+            for p in t.parametros:
+                if p["id"] in t.recomendado:
+                    valor, por_que, *curto = t.recomendado[p["id"]]
+                    linhas.append((p["nome"], por_que, curto[0] if curto else self._texto_opcao(p, valor),
+                                   ajustes.get(p["id"]) == valor))
+            self.lbl_dicas.config(text="\n".join("•  " + d for d in t.dicas) or "Nada especial.")
+        else:
+            self.lbl_rec_titulo.config(text="Nenhuma tarefa escolhida.")
+            self.lbl_dicas.config(text="")
+        opcoes = {"atraso": OPCOES_ATRASO, "limite_segundos": OPCOES_LIMITE}
+        for chave, (valor, nome, por_que) in self.RECOMENDADO_APP.items():
+            linhas.append((nome, por_que, dict(opcoes[chave]).get(valor, str(valor)),
+                           self.cfg.get(chave) == valor))
+        for i, (nome, por_que, texto, igual) in enumerate(linhas):
+            linha = self._linha(self.quadro_rec, nome, dica=por_que, separador=i < len(linhas) - 1)
+            self._rotulo(linha, "✓" if igual else "mudar", cor="verde" if igual else "amarelo",
+                         tamanho=9, peso="bold").pack(side="right", padx=(px(8), 0))
+            self._rotulo(linha, texto, tamanho=10, peso="bold").pack(side="right")
+
+    def _aplicar_recomendado(self):
+        if self.estado != "parado":
+            self._mensagem("Pare antes de mudar os ajustes.", "erro")
+            return
+        t = self._tarefa_escolhida()
+        if t and t.recomendado:
+            dados = self._dados_tarefa(t)
+            for pid, (valor, *_) in t.recomendado.items():
+                dados["ajustes"][pid] = valor
+            try:
+                tf.salvar_dados(t.id, dados)
+            except OSError as e:
+                self._mensagem(f"Não consegui salvar: {e}", "erro")
+                return
+            self._mostrar_tarefa()
+        for chave, (valor, _, _) in self.RECOMENDADO_APP.items():
+            self.cfg[chave] = valor
+        if hasattr(self, "v_atraso"):
+            self.v_atraso.set(str(self.cfg["atraso"]))
+            self.v_limite.set(str(self.cfg["limite_segundos"]))
+        salvar_config(self.cfg)
+        self._mostrar_recomendado()
+        aviso = ""
+        if t and any(p["id"] == "slot" for p in t.parametros) and self._ajustes_tarefa(t).get("slot") == "0":
+            aviso = " Falta escolher o slot da vara na aba Tarefas."
+        self._mensagem("Configurações recomendadas aplicadas." + aviso, "aviso" if aviso else "ok", 8)
 
     # ---- aba Opções
     def _montar_opcoes(self, pagina):

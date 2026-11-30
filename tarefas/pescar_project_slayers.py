@@ -71,6 +71,30 @@ class PescarProjectSlayers(Tarefa):
     sem_alvos = ("Nada para ensinar: ele acha o \"!\" e o medidor sozinho. "
                  "Deixe o Roblox em tela cheia e a água limpa à frente.")
 
+    recomendado = {
+        "puxar": ("segurar", "É o que passou nos testes com os vídeos."),
+        "lancar": ("clique", "O jogo lança com um clique."),
+        "espera_max": ("15", "Peixe morde em 1 a 3 s; 15 s já é sobra e destrava mais rápido."),
+        "coleta": ("guardar", "Coleta sozinho e o programa confere na barra.", "Guardar a vara"),
+        "so_no_jogo": (True, "Não aperta nada se outra janela estiver na frente."),
+    }
+    dicas = [
+        "Escolha em \"Equipar a vara\" o número do slot onde a vara está.",
+        "Roblox em tela cheia ou janela maximizada, sem nada por cima.",
+        "Barra de itens visível embaixo: é por ela que o programa confere a vara.",
+        "Personagem parado na beira da água, câmera parada. Não mexa no mouse.",
+        "Chat fechado (as teclas iriam para o chat).",
+        "Fuja de lugar com frio/dano (neve): a vida cai e o personagem pode morrer.",
+        "No Windows: tela e PC sem desligar sozinhos enquanto pesca.",
+    ]
+
+    # estado da vara (o executar zera tudo no começo)
+    disco = None
+    ref_vara = {}
+    sem_conferir = 0
+    alarmes_falsos = 0
+    primeira_troca = None
+
     parametros = [
         {"id": "slot", "nome": "Equipar a vara (tecla)", "tipo": "escolha", "padrao": "0",
          "opcoes": [("0", "Já está")] + [(str(n), str(n)) for n in range(1, 10)]},
@@ -105,9 +129,16 @@ class PescarProjectSlayers(Tarefa):
         falhas = 0
         self.sem_mordida = 0          # voltas seguidas sem "!" (decide o que tentar)
         self.talvez_na_agua = False
+        self.sem_conferir = 0         # apertos seguidos sem conseguir conferir na barra
+        self.alarmes_falsos = 0       # vezes seguidas que "a vara saiu" estava errado
         if aj.get("slot", "0") != "0":
             ctx.status(f"Pegando a vara (tecla {aj['slot']}) e conferindo na barra de itens…")
-            self.apertar_vara(ctx, True)
+            try:
+                self.apertar_vara(ctx, True)
+            except Parado:
+                raise
+            except Exception:
+                ctx.registrar("Problema ao pegar a vara (continuando):\n" + traceback.format_exc())
         while True:
             try:
                 falhas = self.uma_pesca(ctx, falhas)
@@ -139,9 +170,10 @@ class PescarProjectSlayers(Tarefa):
             # a volta anterior terminou com um clique que pode ter lançado: só espera
             self.talvez_na_agua = False
         else:
-            if tem_slot and self.vara_na_mao(ctx) is False:
+            if tem_slot and self.confiar_slot() and self.vara_na_mao(ctx) is False:
                 ctx.registrar("A vara não está na mão (barra de itens). Pegando antes de lançar.")
                 self.apertar_vara(ctx, True)
+                self.conferir_alarme(ctx)
             self.lancar(ctx)
 
         # 1. esperar o "!" (ou o medidor, se o jogo já começar sozinho). De tempos em tempos
@@ -151,7 +183,7 @@ class PescarProjectSlayers(Tarefa):
             achou.update(self.olhar(ctx))
             if achou["aviso"] or achou["medidor"]:
                 return True
-            if tem_slot and self.ref_vara and time.perf_counter() >= sem_vara["proxima"]:
+            if tem_slot and self.confiar_slot() and time.perf_counter() >= sem_vara["proxima"]:
                 sem_vara["proxima"] = time.perf_counter() + 1.0
                 sem_vara["vezes"] = sem_vara["vezes"] + 1 if self.vara_na_mao(ctx) is False else 0
                 if sem_vara["vezes"] >= 2:
@@ -167,10 +199,12 @@ class PescarProjectSlayers(Tarefa):
                 if sem_vara["vezes"] >= 2:
                     ctx.registrar("A vara saiu da mão enquanto esperava o \"!\" (barra de itens). "
                                   "Pegando de novo.")
+                    self.apertar_vara(ctx, True)
+                    self.conferir_alarme(ctx)
                 else:
                     ctx.registrar(f"Nada mordeu ({n}ª vez seguida). Guardando e pegando a vara "
                                   "de novo (recolhe a linha) para lançar outra vez.")
-                self.apertar_vara(ctx, True)
+                    self.apertar_vara(ctx, True)
                 return falhas + 1
             if n % 3 == 0 and tem_slot:
                 ctx.registrar(f"Nada mordeu ({n}ª vez seguida): a vara pode ter saído da mão.")
@@ -273,12 +307,22 @@ class PescarProjectSlayers(Tarefa):
         if slot == "0":
             return None
         quer = "na mão" if querer else "guardada"
+        self.primeira_troca = None
         for tentativa in range(TENTATIVAS_VARA):
             ctx.aguardar_jogo()        # a foto tem que ser do jogo, não de outra janela na frente
             antes = self.foto_barra_parada(ctx)
             ctx.tecla(slot)
             ctx.esperar(TEMPO_TECLA_VARA)
             ficou = self.troca_da_vara(antes, self.foto_barra(ctx))
+            if ficou is None and self.disco is not None:
+                # o jogo pode ter demorado: olha de novo antes de apertar outra vez
+                # (apertar à toa troca a vara de volta)
+                ctx.esperar(0.5)
+                ficou = self.troca_da_vara(antes, self.foto_barra(ctx))
+            if tentativa == 0:
+                self.primeira_troca = ficou
+            if ficou is not None:
+                self.sem_conferir = 0
             if ficou is None:
                 if self.disco is None:
                     if not getattr(self, "avisou_barra", False):
@@ -297,6 +341,11 @@ class PescarProjectSlayers(Tarefa):
             ctx.registrar(f"A vara ficou {'na mão' if ficou else 'guardada'} e devia ficar {quer} "
                           f"(estava ao contrário). Apertando {slot} de novo.")
         ctx.registrar(f"Não consegui deixar a vara {quer} depois de {TENTATIVAS_VARA} apertos.")
+        self.sem_conferir += 1
+        if self.sem_conferir >= 2 and self.disco is not None:
+            # o slot pode ter mudado de lugar (janela mexeu, barra mudou): aprende de novo
+            ctx.registrar("A barra de itens parece ter mudado de lugar. Vou aprender o slot de novo.")
+            self.disco, self.ref_vara, self.sem_conferir = None, {}, 0
         return False
 
     @staticmethod
@@ -322,9 +371,12 @@ class PescarProjectSlayers(Tarefa):
         base = todos[len(todos) // 2]   # a tela toda clareou/escureceu (pisca vermelho): desconta
         pts = [(x * p, y * p, v - base) for y, linha in enumerate(dif)
                for x, v in enumerate(linha) if abs(v - base) > 90]
+        todos_pts = pts
         if self.disco:                   # já sabe onde fica o slot: só olha lá
             x0, y0, x1, y1 = (c - o for c, o in zip(self.disco, (antes.x, antes.y) * 2))
             pts = [q for q in pts if x0 <= q[0] <= x1 and y0 <= q[1] <= y1]
+            if len(pts) * p * p < LIMIAR_TROCA * e * e and len(todos_pts) * p * p >= LIMIAR_TROCA * e * e:
+                pts = todos_pts          # nada no slot conhecido, mas algo mudou em outro lugar
         if len(pts) * p * p < LIMIAR_TROCA * e * e:
             return None
         xs, ys, k = sorted(q[0] for q in pts), sorted(q[1] for q in pts), len(pts) // 20
@@ -335,9 +387,10 @@ class PescarProjectSlayers(Tarefa):
         if 0.25 < claros < 0.75:
             return None
         ficou = claros >= 0.75
-        if not self.disco:
-            m = 14 * e
-            self.disco = (antes.x + bx0 - m, antes.y + by0 - m, antes.x + bx1 + m, antes.y + by1 + m)
+        m = 14 * e
+        novo = (antes.x + bx0 - m, antes.y + by0 - m, antes.x + bx1 + m, antes.y + by1 + m)
+        if not self.disco or pts is todos_pts:
+            self.disco = novo            # 1ª vez, ou o slot mudou de lugar
         self.ref_vara = {ficou: self._slot(depois), (not ficou): self._slot(antes)}
         return ficou
 
@@ -365,6 +418,20 @@ class PescarProjectSlayers(Tarefa):
         agora = self._slot(self.foto_barra(ctx))
         return (self._distancia(agora, self.ref_vara[True]),
                 self._distancia(agora, self.ref_vara[False]))
+
+    def confiar_slot(self):
+        return len(self.ref_vara) == 2 and self.alarmes_falsos < 3
+
+    def conferir_alarme(self, ctx):
+        """Depois de pegar a vara porque a barra disse "saiu": se o 1º aperto GUARDOU a vara,
+        ela estava na mão e o aviso era falso. 3 falsos seguidos = para de vigiar assim."""
+        if self.primeira_troca is False:
+            self.alarmes_falsos += 1
+            if self.alarmes_falsos == 3:
+                ctx.registrar("A barra de itens deu 3 avisos falsos de vara fora da mão. "
+                              "Paro de vigiar a vara entre as pescas (as teclas continuam conferidas).")
+        elif self.primeira_troca is True:
+            self.alarmes_falsos = 0
 
     def vara_na_mao(self, ctx):
         """True/False olhando o slot da vara agora (comparando com a última troca

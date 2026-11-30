@@ -50,6 +50,11 @@ class Tarefa:
     # Ajustes mostrados na aba Tarefas:
     #   tipo "escolha": opcoes=[(valor, texto), ...]   tipo "bool": liga/desliga
     parametros = []
+    # Configurações recomendadas (aba "Ideal"): {id do ajuste: (valor, por quê[, texto curto])}.
+    # Um ajuste que depende de cada um (ex.: o slot da vara) fica de fora.
+    recomendado = {}
+    # Dicas de como deixar o jogo para a tarefa funcionar bem (lista de frases curtas).
+    dicas = []
 
     def ajustes_padrao(self):
         return {p["id"]: p["padrao"] for p in self.parametros}
