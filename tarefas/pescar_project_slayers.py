@@ -19,6 +19,7 @@ ensinar nada. A câmera balança: durante o minijogo ele vai "seguindo" o medido
 """
 
 from datetime import datetime
+import json
 import math
 import shutil
 import struct
@@ -48,12 +49,28 @@ SETAS_DE, SETAS_ATE = 1.28, 1.75    # setas vermelhas: entre esses raios (tracin
 TECLA = (235, 235, 235), 45         # tecla acesa: quadradinho claro (branco ou cinza-claro, muda com a luz)
 ANEL_TECLA = (245, 200, 75), 45     # anel amarelo em volta da tecla que deve ser apertada
 DENSIDADE_TECLA = 0.6               # a tecla acesa enche ~75% do quadradinho
-# A/D: a tecla acesa tem 3 bolinhas embaixo = precisa de 3 apertos, e um anel que é o
-# tempo para fazer isso. Na noite de 30/11, 96% dos peixes que escaparam tiveram A/D
-# (apertávamos a cada 0,3-0,4 s, devagar demais). Agora: ~8 apertos por segundo.
+# A/D (vídeo de 01/12 quadro a quadro): o desafio tem 3 ETAPAS (as 3 bolinhas: amarela =
+# falta, cinza = feita). Em cada etapa UMA tecla acende (quadrado branco + anel amarelo que vai
+# diminuindo = o tempo que falta) e pode ser A ou D. Quando dá certo aparece um ✓ verde no
+# lugar da tecla. Então: aperta só a tecla que está acesa AGORA. Tecla apagada = não aperta
+# (o programa antigo completava "3 apertos" e apertava A depois do peixe pego: o boneco andava).
 TEMPO_TECLA = 0.05                  # quanto tempo A/D fica apertada (o Roblox vê)
-APERTOS_TECLA = 3                   # apertos garantidos por tecla acesa (no dia 30/11 só saíam ~1,3)
 INTERVALO_TECLA = 0.12              # entre um aperto e o próximo enquanto a tecla está acesa
+DIST_TECLA = 270                    # A e D ficam a essa distância do centro do anel (em 1072p)
+# Ícone do mouse embaixo do medidor (vídeos de 30/11 e 01/12): é o JOGO dizendo o que fazer.
+# Botão esquerdo VERDE = segure; mouse todo branco (com setas vermelhas piscando) = solte.
+# Ele some no desafio A/D. Ele muda ANTES de o programa reagir, então é instrução do jogo
+# (não é o mouse do programa). O jeito antigo (setas + zonas) discordava dele 26% do tempo.
+ICONE_DY = 236                      # centro do ícone: abaixo do centro do anel (em 1072p)
+ICONE_VERDE = (130, 245, 55), 55    # metade esquerda do mouse quando é para segurar
+#                                    (vai de verde vivo 110,250,20 a verde claro 155,250,95)
+ICONE_BRANCO = (235, 235, 235), 25  # corpo do mouse
+ICONE_PRESO_MAX = 6.0               # nos vídeos cada ordem dura até ~4 s: mais que isso = leitura errada
+# Aprende sozinho qual jeito pega mais peixe: seguir o ícone ou o jeito antigo (setas + zonas)
+ARQUIVO_APRENDIZADO = "aprendizado_pesca.json"
+APRENDER_MINIMO = 8                 # resultados de cada jeito antes de escolher
+APRENDER_JANELA = 40                # só os últimos resultados de cada jeito contam
+APRENDER_EXPLORAR = 8               # 1 a cada 8 peixes testa o outro jeito
 
 ALTURA_REF = 1072                   # altura da tela nos vídeos (o resto é proporcional)
 DENSIDADE_DOURADO = 0.9            # peixe do meio dourado enche ~100%; brilhos/bolinhas ficam abaixo de ~0,75
@@ -74,7 +91,9 @@ CLIQUES_POR_SEGUNDO = 10
 # (noite de 30/11: pegava 88% às 16h30 e 0% depois das 23h, sempre do mesmo jeito)
 CLIQUES_NO_AVISO = 3                # cliques no "!" se o jogo não começar o minijogo
 TOQUE_AVISO = 0.08                  # clique no "!" um pouco mais longo (o de 0,03 s às vezes falhava)
-FUGAS_PARA_TROCAR = 6
+FUGAS_PARA_TROCAR = 5               # fugas seguidas: troca na hora (ícone -> antigo -> clicar rápido)
+CLIQUES_POR_PEIXES = 30             # depois de cair no "clicar rápido", volta a testar os outros
+#                                     (30 peixes; se cair de novo, 60, 120... até 240)
 # Caixa-preta: guarda o que aconteceu nos últimos peixes que escaparam (para descobrir o porquê)
 PASTA_DIAGNOSTICO = ARQUIVO_REGISTRO.parent / "diagnostico"
 FUGAS_GUARDADAS = 30
@@ -128,7 +147,8 @@ class PescarProjectSlayers(Tarefa):
                  "Deixe o Roblox em tela cheia e a água limpa à frente.")
 
     recomendado = {
-        "puxar": ("segurar", "É o que passou nos testes com os vídeos."),
+        "puxar": ("segurar", "Segue o ícone do mouse do jogo e aprende sozinho o melhor jeito.",
+                  "Automático (ícone do jogo)"),
         "lancar": ("clique", "O jogo lança com um clique."),
         "espera_max": ("8", "No dia 30/11 todos os 801 peixes morderam em até 3 s."),
         "coleta": ("guardar", "Coleta sozinho e o programa confere na barra.", "Guardar a vara"),
@@ -155,7 +175,7 @@ class PescarProjectSlayers(Tarefa):
         {"id": "slot", "nome": "Equipar a vara (tecla)", "tipo": "escolha", "padrao": "0",
          "opcoes": [("0", "Já está")] + [(str(n), str(n)) for n in range(1, 10)]},
         {"id": "puxar", "nome": "No verde", "tipo": "escolha", "padrao": "segurar",
-         "opcoes": [("segurar", "Segurar"), ("cliques", "Clicar rápido")]},
+         "opcoes": [("segurar", "Automático (segue o ícone do jogo)"), ("cliques", "Clicar rápido")]},
         {"id": "lancar", "nome": "Lançar a vara", "tipo": "escolha", "padrao": "clique",
          "opcoes": [("clique", "Clique"), ("segurar", "Segurar 1 s")]},
         {"id": "espera_max", "nome": "Espera máxima pelo \"!\"", "tipo": "escolha",
@@ -308,8 +328,9 @@ class PescarProjectSlayers(Tarefa):
                 return falhas + 1
 
         # 3. minijogo
-        pegou = self.minijogo(ctx, achou["centro"], cliques=(self.jeito_de_puxar(ctx) == "cliques"))
-        self.resultado_do_peixe(pegou)
+        jeito = self.jeito_de_puxar(ctx)
+        pegou = self.minijogo(ctx, achou["centro"], cliques=(jeito == "cliques"), jeito=jeito)
+        self.resultado_do_peixe(pegou, jeito, ctx)
         if not pegou:
             # peixe escapou: o macro está funcionando (teve minijogo), então não é "falha"
             # No dia 30/11, em 55% das vezes o lançamento logo depois de uma fuga não pegava
@@ -609,6 +630,37 @@ class PescarProjectSlayers(Tarefa):
         angulos = sorted(math.degrees(math.atan2(x - cx, cy - y)) for x, y in agulha)
         return (cx, cy), angulos[len(angulos) // 2], setas
 
+    @staticmethod
+    def _recorte_tela(foto, x1, y1, x2, y2):
+        """Pedaço da foto pelas coordenadas da TELA (None se ficar fora da foto)."""
+        a = max(0, int(x1 - foto.x))
+        b = max(0, int(y1 - foto.y))
+        c = min(foto.w, int(x2 - foto.x))
+        d = min(foto.h, int(y2 - foto.y))
+        if c - a < 4 or d - b < 4:
+            return None
+        return foto.recorte(a, b, c, d)
+
+    def ler_icone(self, foto, centro):
+        """O ícone do mouse embaixo do medidor: "segurar" (botão esquerdo verde), "soltar"
+        (mouse todo branco) ou None (escondido, como no desafio A/D, ou fora da foto)."""
+        e = self.esc
+        x, y = centro[0], centro[1] + ICONE_DY * e
+        caixa = self._recorte_tela(foto, x - 22 * e, y - 34 * e, x + 22 * e, y + 34 * e)
+        if caixa is None or visao.procurar(caixa, *ICONE_BRANCO)["n"] < 250 * e * e:
+            return None
+        return "segurar" if visao.procurar(caixa, *ICONE_VERDE)["n"] >= 60 * e * e else "soltar"
+
+    def viu_certo(self, foto, centro):
+        """O ✓ verde que aparece no lugar da tecla quando o A/D deu certo ("a", "d" ou None)."""
+        e = self.esc
+        for tecla, lado in (("a", -1), ("d", 1)):
+            kx, ky = centro[0] + lado * DIST_TECLA * e, centro[1] - 7 * e
+            caixa = self._recorte_tela(foto, kx - 42 * e, ky - 40 * e, kx + 42 * e, ky + 40 * e)
+            if caixa is not None and visao.procurar(caixa, *VERDE)["n"] >= 500 * e * e:
+                return tecla
+        return None
+
     def zona_verde(self, foto, centro):
         """Ângulos (início, fim) da zona verde do anel, ou None. Ela muda de tamanho a cada
         peixe; à esquerda dela fica a zona AZUL (linha frouxa) e à direita a VERMELHA."""
@@ -645,7 +697,8 @@ class PescarProjectSlayers(Tarefa):
             PASTA_DIAGNOSTICO.mkdir(exist_ok=True)
             pasta = PASTA_DIAGNOSTICO / datetime.now().strftime("fuga_%Y%m%d_%H%M%S")
             pasta.mkdir(exist_ok=True)
-            linhas = ["segundos;verde;vermelho;verde_escuro;ponteiro_graus;segurando;tecla;dourado"]
+            linhas = ["segundos;verde;vermelho;verde_escuro;ponteiro_graus;segurando;tecla;dourado;"
+                      "icone;certo;jeito"]
             linhas += [";".join(str(v) for v in c) for c in self.caixa]
             (pasta / "minijogo.csv").write_text("\n".join(linhas), encoding="utf-8")
             fotos = self.fotos_caixa
@@ -658,33 +711,114 @@ class PescarProjectSlayers(Tarefa):
         except Exception as erro:          # diagnóstico nunca pode parar a pesca
             ctx.registrar(f"Não consegui salvar o diagnóstico da fuga: {erro}")
 
+    # ------------------------------------------------------------ aprendizado
+    NOMES_JEITO = {"icone": "seguindo o ícone do jogo", "antigo": "jeito antigo (setas e zonas)",
+                   "cliques": "clicar rápido"}
+
     def jeito_de_puxar(self, ctx):
-        """Escolhe segurar ou clicar rápido. Começa pelo ajuste; se FUGAS_PARA_TROCAR peixes
-        seguidos escapam, tenta o outro jeito (e volta se o outro também não pegar)."""
-        if not hasattr(self, "modo_puxar"):
-            self.modo_puxar = ctx.ajustes.get("puxar", "segurar")
+        """Escolhe como puxar neste peixe. Com "Clicar rápido" nos ajustes, é sempre clicar.
+        No automático testa os dois jeitos (seguir o ícone do mouse do jogo e o jeito antigo),
+        guarda quantos peixes cada um pegou e usa o que pega mais, testando o outro de vez
+        em quando. Se FUGAS_PARA_TROCAR peixes escapam seguidos, troca na hora; se os dois
+        jeitos de segurar falharem, clica rápido por CLIQUES_POR_PEIXES peixes."""
+        if ctx.ajustes.get("puxar", "segurar") == "cliques":
+            return "cliques"
+        if not hasattr(self, "aprendido"):
+            self.aprendido = self._ler_aprendizado()
+            self.peixes_aprendendo = 0
             self.fugas_seguidas = 0
+            self.jeito_atual = "icone"
+        r = self.aprendido
+        outro = {"icone": "antigo", "antigo": "icone"}
         if self.fugas_seguidas >= FUGAS_PARA_TROCAR:
-            novo = "cliques" if self.modo_puxar == "segurar" else "segurar"
+            falharam = getattr(self, "jeitos_que_falharam", set())
+            if self.jeito_atual == "cliques":
+                novo = "icone"                      # nem clicando deu: volta a escolher
+            elif "icone" not in falharam:
+                novo = "icone"
+            elif "antigo" not in falharam:
+                novo = "antigo"
+            else:
+                novo = "cliques"                    # os dois jeitos de segurar falharam
             ctx.registrar(f"ALERTA: {self.fugas_seguidas} peixes seguidos escaparam. Trocando o jeito "
-                          f"de puxar: {'clicar rápido' if novo == 'cliques' else 'segurar'}.")
-            self.modo_puxar, self.fugas_seguidas = novo, 0
-        return self.modo_puxar
+                          f"de puxar: {self.NOMES_JEITO[novo]}.")
+            self.fugas_seguidas = 0
+            self.jeito_atual = novo
+            if novo == "cliques":
+                self.vezes_cliques = getattr(self, "vezes_cliques", 0) + 1
+                self.cliques_restantes = min(240, CLIQUES_POR_PEIXES * 2 ** (self.vezes_cliques - 1))
+            else:
+                self.cliques_restantes = 0
+            return novo
+        if self.jeito_atual == "cliques" and getattr(self, "cliques_restantes", 0) > 0:
+            self.cliques_restantes -= 1
+            return "cliques"
+        self.peixes_aprendendo += 1
+        poucos = [j for j in ("icone", "antigo") if len(r[j]) < APRENDER_MINIMO]
+        if poucos:
+            # começo: alterna, começando pelo que tem menos resultados
+            jeito = min(poucos, key=lambda j: (len(r[j]), j != "icone"))
+        else:
+            taxa = {j: (sum(r[j]) + 1) / (len(r[j]) + 2) for j in r}
+            melhor = max(taxa, key=lambda j: (taxa[j], j == "icone"))
+            jeito = outro[melhor] if self.peixes_aprendendo % APRENDER_EXPLORAR == 0 else melhor
+        self.jeito_atual = jeito
+        return jeito
 
-    def resultado_do_peixe(self, pegou):
-        self.fugas_seguidas = 0 if pegou else getattr(self, "fugas_seguidas", 0) + 1
+    def resultado_do_peixe(self, pegou, jeito=None, ctx=None):
+        if pegou:
+            self.fugas_seguidas, self.jeitos_que_falharam = 0, set()
+            if jeito in ("icone", "antigo"):
+                self.vezes_cliques = 0          # segurar voltou a funcionar
+        else:
+            self.fugas_seguidas = getattr(self, "fugas_seguidas", 0) + 1
+            self.jeitos_que_falharam = getattr(self, "jeitos_que_falharam", set()) | {jeito}
+        r = getattr(self, "aprendido", None)
+        if r is None or jeito not in ("icone", "antigo"):
+            return
+        r[jeito] = (r[jeito] + [1 if pegou else 0])[-APRENDER_JANELA:]
+        self._salvar_aprendizado()
+        if ctx is not None and self.peixes_aprendendo % 20 == 0:
+            partes = [f"{self.NOMES_JEITO[j]} {round(100 * sum(r[j]) / len(r[j]))}% "
+                      f"(últimos {len(r[j])})" for j in ("icone", "antigo") if r[j]]
+            ctx.registrar("Aprendizado: " + ", ".join(partes) + ".")
 
-    def minijogo(self, ctx, centro, cliques=False):
-        """Segura no verde, solta no vermelho. Devolve True quando o peixe foi pego."""
+    @staticmethod
+    def _arquivo_aprendizado():
+        return PASTA_DIAGNOSTICO / ARQUIVO_APRENDIZADO
+
+    def _ler_aprendizado(self):
+        """Resultados guardados das outras vezes (assim não começa do zero a cada Iniciar)."""
+        try:
+            dados = json.loads(self._arquivo_aprendizado().read_text(encoding="utf-8"))
+            return {j: [1 if v else 0 for v in dados.get(j, [])][-APRENDER_JANELA:]
+                    for j in ("icone", "antigo")}
+        except Exception:
+            return {"icone": [], "antigo": []}
+
+    def _salvar_aprendizado(self):
+        try:
+            PASTA_DIAGNOSTICO.mkdir(exist_ok=True)
+            self._arquivo_aprendizado().write_text(json.dumps(self.aprendido), encoding="utf-8")
+        except Exception:
+            pass                            # sem arquivo, só não lembra na próxima vez
+
+    def minijogo(self, ctx, centro, cliques=False, jeito="antigo"):
+        """Segura ou solta o botão conforme o jeito escolhido e aperta A/D quando o jogo pede.
+        jeito "icone": faz o que o ícone do mouse embaixo do medidor manda (se der para ler).
+        jeito "antigo": solta com as setas vermelhas / zona vermelha, segura no resto.
+        Devolve True quando o peixe foi pego."""
         e, e2 = self.esc, self.esc * self.esc
         meia_l, meia_a = 220 * e, 170 * e          # caixa em volta do medidor
-        lado_l, baixo = 350 * e, 220 * e            # foto maior: pega também as teclas A/D
+        lado_l, baixo = 350 * e, (140 + ICONE_DY + 45) * e   # foto maior: teclas A/D e o ícone do mouse
         bloco = max(6, round(24 * e / 2) * 2)
         proxima_tecla = 0.0
         tecla_presa, soltar_tecla_em = None, 0.0
         ultima_acesa, ultima_vez_acesa = None, -10.0
         apertos = {"a": 0, "d": 0}
-        rajada = 0
+        icone_estado, icone_desde = None, 0.0
+        olhadas = olhadas_icone = discordou = 0
+        certos, certo_visto_em = 0, -10.0
         vezes_vermelho, estava_vermelho = 0, False
         verde_max = 0
         cx, cy = centro
@@ -715,8 +849,9 @@ class PescarProjectSlayers(Tarefa):
                 if tecla_presa and agora >= soltar_tecla_em:
                     ctx.soltar_tecla(tecla_presa)
                     tecla_presa = None
-                if agora >= proxima_tecla and not tecla_presa:
-                    y1, y2 = int(cy + 60 * e - oy), int(cy + baixo - oy)
+                if agora >= proxima_tecla and not tecla_presa and not self.viu_dourado:
+                    # (peixe dourado = pegou: o minijogo acabou e A/D agora ANDA com o boneco)
+                    y1, y2 = int(cy + 60 * e - oy), int(cy + 220 * e - oy)
                     acesa, anel_max = None, 0
                     for tecla, x1, x2 in (("a", cx - lado_l, cx - 200 * e),
                                           ("d", cx + 200 * e, cx + lado_l)):
@@ -728,23 +863,16 @@ class PescarProjectSlayers(Tarefa):
                             if anel >= 60 * e2 and anel > anel_max:
                                 acesa, anel_max = tecla, anel
                     apertar = None
-                    if acesa:
+                    if acesa and agora - ultimo_medidor < 0.4:
                         if acesa != ultima_acesa or agora - ultima_vez_acesa > 0.6:
-                            ctx.registrar(f"Minijogo: {acesa.upper()} acesa, apertando {APERTOS_TECLA}x")
-                            rajada = APERTOS_TECLA       # o jogo pede 3 apertos (3 bolinhas)
+                            ctx.registrar(f"Minijogo: {acesa.upper()} acesa")
                         ultima_acesa, ultima_vez_acesa = acesa, agora
                         apertar = acesa
-                    elif (rajada > 0 and ultima_acesa and agora - ultima_vez_acesa < 1.0
-                          and agora - ultimo_medidor < 0.4):
-                        # (só com o medidor na tela: fora do minijogo A/D ANDA com o boneco)
-                        # a tecla pode apagar/mudar depois do 1º aperto: completa os 3 mesmo assim
-                        apertar = ultima_acesa
                     if apertar:
                         apertou_agora = apertar
                         ctx.apertar_tecla(apertar)
                         tecla_presa, soltar_tecla_em = apertar, agora + TEMPO_TECLA
                         apertos[apertar] += 1
-                        rajada = max(0, rajada - 1)
                         proxima_tecla = agora + INTERVALO_TECLA
                 verm = ctx.procurar(img, *VERMELHO_VIVO, passo=2)
                 verde = ctx.procurar(img, *VERDE, passo=2)
@@ -768,6 +896,19 @@ class PescarProjectSlayers(Tarefa):
                             # ponteiro na zona AZUL (linha frouxa): segurar, mesmo com setas
                             azul = True
                             vermelho = False
+                # o ícone do mouse (instrução do jogo) e o ✓ verde do A/D
+                icone = self.ler_icone(foto, centro_anel) if centro_anel else None
+                if icone != icone_estado:
+                    icone_estado, icone_desde = icone, agora
+                # mesma ordem por tempo demais = leitura errada (ex.: folha verde atrás do ícone)
+                icone_ok = icone is not None and agora - icone_desde < ICONE_PRESO_MAX
+                olhadas += 1
+                olhadas_icone += icone_ok
+                certo = self.viu_certo(foto, centro_anel) if centro_anel else None
+                if certo and agora - certo_visto_em > 0.4:
+                    certos += 1
+                if certo:
+                    certo_visto_em = agora
                 forte = vermelho or verde["n"] >= 400 * e2
                 if forte:
                     ultimo_forte = agora
@@ -817,10 +958,16 @@ class PescarProjectSlayers(Tarefa):
                     ctx.registrar("Peixe ficou dourado (pegou).")
                     self.viu_dourado = True
                 x = ctx.procurar(img, *BRANCO, passo=2)["x"]
-                segurando = azul or (not cliques and agora - ultimo_vermelho >= SEGURANCA_VERMELHO)
+                segurando_antigo = azul or (not cliques and agora - ultimo_vermelho >= SEGURANCA_VERMELHO)
+                pelo_icone = jeito == "icone" and icone_ok and not cliques
+                segurando = (icone == "segurar") if pelo_icone else segurando_antigo
+                if icone_ok and (icone == "segurar") != segurando_antigo:
+                    discordou += 1
                 self.caixa.append((round(agora - inicio, 2), verde["n"], verm["n"], escuro["n"],
                                    "" if ponteiro is None else round(ponteiro), int(segurando),
-                                   apertou_agora, int(dourado_agora)))
+                                   apertou_agora, int(dourado_agora),
+                                   {"segurar": "S", "soltar": "L"}.get(icone, "-"), certo or "",
+                                   jeito))
                 apertou_agora = ""
                 if agora >= proxima_foto:
                     proxima_foto = agora + 0.5
@@ -841,7 +988,15 @@ class PescarProjectSlayers(Tarefa):
                 if vermelho and not estava_vermelho:
                     vezes_vermelho += 1
                 estava_vermelho = vermelho
-                if azul:
+                if pelo_icone:
+                    # o jogo mostra o que fazer: botão verde = segura, mouse branco = solta
+                    if segurando:
+                        ctx.apertar()
+                        ctx.status("Minijogo: o jogo pede para segurar…", diario=False)
+                    else:
+                        ctx.soltar()
+                        ctx.status("Minijogo: o jogo pede para soltar…", diario=False)
+                elif azul:
                     # fase AZUL: a linha está frouxa e o peixe foge se o ponteiro cair até o fim
                     # da esquerda (vídeo de 01/12). Segura sempre, até no modo de cliques.
                     ctx.apertar()
@@ -866,7 +1021,10 @@ class PescarProjectSlayers(Tarefa):
             ctx.soltar()
             ctx.registrar(f"Minijogo: {time.perf_counter() - inicio:.0f} s, vermelho {vezes_vermelho}x, "
                           f"apertos A={apertos['a']} D={apertos['d']}, "
-                          f"{'dourado' if self.viu_dourado else 'sem dourado'}")
+                          f"{'dourado' if self.viu_dourado else 'sem dourado'}, "
+                          f"jeito {jeito}, A/D certos {certos}, "
+                          f"ícone lido {round(100 * olhadas_icone / max(1, olhadas))}%, "
+                          f"discordou {round(100 * discordou / max(1, olhadas_icone))}%")
             if not self.viu_dourado:
                 self.guardar_caixa_preta(ctx)
             self.caixa, self.fotos_caixa = [], []
