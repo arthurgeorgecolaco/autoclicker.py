@@ -65,7 +65,11 @@ ICONE_DY = 236                      # centro do ícone: abaixo do centro do anel
 ICONE_VERDE = (130, 245, 55), 55    # metade esquerda do mouse quando é para segurar
 #                                    (vai de verde vivo 110,250,20 a verde claro 155,250,95)
 ICONE_BRANCO = (235, 235, 235), 25  # corpo do mouse
-ICONE_PRESO_MAX = 6.0               # nos vídeos cada ordem dura até ~4 s: mais que isso = leitura errada
+ICONE_PRESO_MAX = 6.0
+# Ponteiro caindo para a esquerda (lado azul, linha frouxa): SEMPRE segurar. O ícone do jogo
+# só manda segurar em ~-18° e às vezes nem manda quando o peixe puxa rápido: no vídeo de
+# 01/12 13:55 o ponteiro caiu até o fim do azul com o ícone branco e o peixe fugiu.
+LIMITE_ESQUERDA = -15               # nos vídeos cada ordem dura até ~4 s: mais que isso = leitura errada
 # Aprende sozinho qual jeito pega mais peixe: seguir o ícone ou o jeito antigo (setas + zonas)
 ARQUIVO_APRENDIZADO = "aprendizado_pesca.json"
 APRENDER_MINIMO = 8                 # resultados de cada jeito antes de escolher
@@ -958,8 +962,11 @@ class PescarProjectSlayers(Tarefa):
                     ctx.registrar("Peixe ficou dourado (pegou).")
                     self.viu_dourado = True
                 x = ctx.procurar(img, *BRANCO, passo=2)["x"]
+                if ponteiro is not None and ponteiro < LIMITE_ESQUERDA:
+                    azul = True                     # lado esquerdo: segura, diga o ícone o que disser
+                    vermelho = False
                 segurando_antigo = azul or (not cliques and agora - ultimo_vermelho >= SEGURANCA_VERMELHO)
-                pelo_icone = jeito == "icone" and icone_ok and not cliques
+                pelo_icone = jeito == "icone" and icone_ok and not cliques and not azul
                 segurando = (icone == "segurar") if pelo_icone else segurando_antigo
                 if icone_ok and (icone == "segurar") != segurando_antigo:
                     discordou += 1
