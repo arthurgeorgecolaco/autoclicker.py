@@ -79,6 +79,8 @@ FUGAS_PARA_TROCAR = 6
 PASTA_DIAGNOSTICO = ARQUIVO_REGISTRO.parent / "diagnostico"
 FUGAS_GUARDADAS = 30
 FOTOS_POR_FUGA = 12
+FOTOS_TELA = 20                     # fotos da tela quando os peixes param de morder
+FOTOS_SEM_MORDIDA = (6, 30)         # na 6ª e na 30ª volta seguida sem mordida (e ao parar)
 FALHAS_SEGUIDAS_MAX = 60           # ~15 min sem nenhum peixe morder (jogo caiu?): aí sim para
 PAUSA_ENTRE_PESCAS = 1.5           # depois do T: o jogo ignora o clique enquanto coleta
 TEMPO_VARA_GUARDADA = 0.8          # vara fora da mão (além dos 0,8 s da conferência): o jogo coleta o peixe
@@ -214,6 +216,7 @@ class PescarProjectSlayers(Tarefa):
         Se a barra de itens não puder ser lida, usa o rodízio antigo (clique, clique, tecla)."""
         aj = ctx.ajustes
         if falhas >= FALHAS_SEGUIDAS_MAX:
+            self.foto_da_tela(ctx, "parou")
             ctx.parar_com_aviso(
                 f"Parei: {falhas} voltas seguidas sem nenhum peixe morder (uns 15 min). O jogo "
                 "pode ter caído ou o personagem saiu da beira da água. Confira e aperte Iniciar.")
@@ -248,6 +251,8 @@ class PescarProjectSlayers(Tarefa):
                 or not (achou["aviso"] or achou["medidor"]):
             self.sem_mordida += 1
             n = self.sem_mordida
+            if n in FOTOS_SEM_MORDIDA:
+                self.foto_da_tela(ctx, f"sem_mordida_{n}")
             ctx.soltar_tudo()
             if tem_slot and self.disco:
                 if sem_vara["vezes"] >= 2:
@@ -617,6 +622,21 @@ class PescarProjectSlayers(Tarefa):
             return None
         corte = len(angulos) // 50              # ignora 2% de cada ponta (pontinhos soltos)
         return angulos[corte], angulos[-1 - corte]
+
+    def foto_da_tela(self, ctx, nome):
+        """Peixes pararam de morder: salva a tela inteira (pela metade, ~1 MB) em diagnostico/
+        para ver o que houve (jogo caiu? personagem morreu?). Fica só com as últimas FOTOS_TELA."""
+        try:
+            PASTA_DIAGNOSTICO.mkdir(exist_ok=True)
+            w, h = ctx.tela()
+            arquivo = PASTA_DIAGNOSTICO / datetime.now().strftime(f"tela_%Y%m%d_%H%M%S_{nome}.png")
+            salvar_png(arquivo, ctx.foto_area(0, 0, w, h), passo=2)
+            ctx.registrar(f"Foto da tela salva: diagnostico\\{arquivo.name}")
+            fotos = sorted(PASTA_DIAGNOSTICO.glob("tela_*.png"))
+            for velha in fotos[:-FOTOS_TELA]:
+                velha.unlink(missing_ok=True)
+        except Exception as erro:          # a foto nunca pode parar a pesca
+            ctx.registrar(f"Não consegui salvar a foto da tela: {erro}")
 
     def guardar_caixa_preta(self, ctx):
         """Peixe escapou: grava o que o programa viu e fez (CSV + fotos do medidor) numa
