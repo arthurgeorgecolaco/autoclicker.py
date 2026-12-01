@@ -233,6 +233,8 @@ class Vigia:
 
         if msg.startswith("O peixe escapou"):
             self.fugas += 1
+        elif msg.startswith("ALERTA:"):
+            enviar(self.cfg, "⚠️ Alerta da pesca", msg[7:].strip()[:1000], COR_AVISO)
         elif msg.startswith("ERRO:"):
             self.erro = [msg]
         elif msg.startswith("FIM:"):
