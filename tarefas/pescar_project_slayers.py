@@ -75,7 +75,7 @@ class PescarProjectSlayers(Tarefa):
     recomendado = {
         "puxar": ("segurar", "É o que passou nos testes com os vídeos."),
         "lancar": ("clique", "O jogo lança com um clique."),
-        "espera_max": ("15", "Peixe morde em 1 a 3 s; 15 s já é sobra e destrava mais rápido."),
+        "espera_max": ("8", "No dia 30/11 todos os 801 peixes morderam em até 3 s."),
         "coleta": ("guardar", "Coleta sozinho e o programa confere na barra.", "Guardar a vara"),
         "so_no_jogo": (True, "Não aperta nada se outra janela estiver na frente."),
     }
@@ -104,7 +104,7 @@ class PescarProjectSlayers(Tarefa):
         {"id": "lancar", "nome": "Lançar a vara", "tipo": "escolha", "padrao": "clique",
          "opcoes": [("clique", "Clique"), ("segurar", "Segurar 1 s")]},
         {"id": "espera_max", "nome": "Espera máxima pelo \"!\"", "tipo": "escolha",
-         "padrao": "30", "opcoes": [("15", "15 s"), ("30", "30 s"), ("60", "60 s")]},
+         "padrao": "15", "opcoes": [(str(n), f"{n} s") for n in (5, 8, 10, 15, 20, 30, 60)]},
         {"id": "coleta", "nome": "Como coletar o peixe", "tipo": "escolha", "padrao": "t",
          "opcoes": [("t", "Segurar T"), ("guardar", "Guardar a vara e pegar de novo")]},
         {"id": "segundos_t", "nome": "Coletar: segurar T por", "tipo": "escolha",
