@@ -1,0 +1,43 @@
+# Ferramentas de diagnóstico e teste da pesca
+
+Nada desta pasta roda no PC do jogo. São ferramentas para conferir uma versão nova
+da pesca (`tarefas/pescar_project_slayers.py`) antes de entregar, e para ler o diário.
+
+| Arquivo | Para que serve |
+|---|---|
+| `analisar_registro.py` | Resumo do `registro_tarefas.txt`: peixes por hora, fugas com e sem A/D, maior sequência sem mordida, erros da vara, A/D depois do dourado, como cada sessão terminou |
+| `replay.py` | Roda a pesca de verdade em cima dos quadros de um vídeo gravado (tempo falso, resultado sempre igual) |
+| `comparar_videos.sh` | Roda o replay nos 5 vídeos de referência |
+| `extrair_quadros.sh` | Recria os quadros dos vídeos (10 por segundo) a partir dos vídeos dos arquivos do projeto |
+| `sim_noite.py` | Simula 8 horas com um jogo falso cheio de problemas (tecla ignorada, clique ignorado...) |
+| `teste_aprendizado.py` | Testa a escolha automática do jeito de puxar e o arquivo `aprendizado_pesca.json` |
+| `teste_tarefas.py`, `teste_gui.py` | Testam a aba Tarefas e as abas do aplicativo (precisam de tela: `xvfb-run`) |
+
+## Como rodar (na nuvem, a partir da pasta do repositório)
+
+```bash
+python3 ferramentas/analisar_registro.py registro_tarefas.txt
+bash ferramentas/extrair_quadros.sh /tmp/quadros
+JEITO=icone bash ferramentas/comparar_videos.sh /tmp/quadros
+JEITO=antigo bash ferramentas/comparar_videos.sh /tmp/quadros
+python3 ferramentas/teste_aprendizado.py
+python3 ferramentas/sim_noite.py 1
+IGNORA=0.3 python3 ferramentas/sim_noite.py 1
+NOITE=1 python3 ferramentas/sim_noite.py 1
+CEGO=1 python3 ferramentas/sim_noite.py 1
+xvfb-run -a -s "-screen 0 1280x1000x24" python3 ferramentas/teste_tarefas.py
+xvfb-run -a -s "-screen 0 1280x1000x24" python3 ferramentas/teste_gui.py
+```
+
+`APP=/outra/pasta` roda qualquer ferramenta em outra cópia do programa (para comparar
+duas versões lado a lado).
+
+## Resultados de referência (v24, 01/12/2026)
+
+- Vídeos: video6 1 peixe, video4 1 (A=5 D=0), video3 0 (A=4 D=4), video2 3, video 2.
+  Igual à v23 com os dois jeitos de puxar (o vídeo não reage ao mouse, então o número
+  de peixes só muda se a leitura da tela mudar).
+- Simulação de 8 h (semente 1): 1240 peixes, maior tempo sem peixe 90 s;
+  IGNORA=0.3: 1229; NOITE=1: 1088; CEGO=1: 999.
+- Diário real da noite de 01/12 (v22): 83% dos minijogos viraram peixe, 161 por hora,
+  fugas com A/D 23% e sem A/D 9%.
