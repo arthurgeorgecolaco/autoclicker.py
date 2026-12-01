@@ -57,3 +57,10 @@ duas versões lado a lado).
 - Vídeos: mesmos peixes. O "discordou" sobe no replay porque o vídeo pula 10 quadros/s e a
   velocidade fica exagerada; no jogo de verdade a regra só soltaria 5-14 olhadas a mais por minijogo
   (conferido nos CSV das fugas).
+
+## v29 (01/12/2026)
+
+- Rodada 17:20-18:05 (v28): 124 de 150 (83%), 166/h, fugas com A/D 16%. O boneco acabou na água:
+  ~90 apertos de A/D sem ✓ (tecla vista "acesa" por 2-3 s, 3 apertos, nenhum aceito). Cada um anda.
+- Agora: no máximo 2 apertos por vez que a tecla acende e, depois de 3 apertos seguidos sem ✓,
+  para de apertar até ver um ✓. Vídeos e simulações iguais à v28.
