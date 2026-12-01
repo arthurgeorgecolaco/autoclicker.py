@@ -103,8 +103,13 @@ PASTA_DIAGNOSTICO = ARQUIVO_REGISTRO.parent / "diagnostico"
 FUGAS_GUARDADAS = 30
 FOTOS_POR_FUGA = 12
 FOTOS_TELA = 20                     # fotos da tela quando os peixes param de morder
-FOTOS_SEM_MORDIDA = (6, 30)         # na 6ª e na 30ª volta seguida sem mordida (e ao parar)
-FALHAS_SEGUIDAS_MAX = 60           # ~15 min sem nenhum peixe morder (jogo caiu?): aí sim para
+FOTOS_SEM_MORDIDA = (6, 30)
+# Barra de vida (vermelha, embaixo à esquerda). Em 01/12 15:47 o personagem apanhou enquanto
+# pescava (tela vermelha), morreu, voltou na vila e o programa ficou 12 min lançando no chão.
+VIDA_COR = (205, 25, 10), 30
+VIDA_DANO = 0.85                    # abaixo disto (da barra cheia): está levando dano -> ALERTA
+VOLTAS_DEPOIS_DO_DANO = 3           # depois do dano, tantas voltas sem mordida = morreu -> para         # na 6ª e na 30ª volta seguida sem mordida (e ao parar)
+FALHAS_SEGUIDAS_MAX = 25           # ~5 min sem nenhum peixe morder (jogo caiu? saiu da água?): para
 PAUSA_ENTRE_PESCAS = 1.5           # depois do T: o jogo ignora o clique enquanto coleta
 TEMPO_VARA_GUARDADA = 0.8          # vara fora da mão (além dos 0,8 s da conferência): o jogo coleta o peixe
 TEMPO_EQUIPAR = 1.0                # depois de pegar a vara de novo, antes de lançar
@@ -239,10 +244,17 @@ class PescarProjectSlayers(Tarefa):
         Se o "!" não vem: guarda e pega a vara de novo (isso recolhe a linha) e lança de novo.
         Se a barra de itens não puder ser lida, usa o rodízio antigo (clique, clique, tecla)."""
         aj = ctx.ajustes
+        self.conferir_vida(ctx)
+        if getattr(self, "dano_em", None) is not None and self.sem_mordida >= VOLTAS_DEPOIS_DO_DANO:
+            self.foto_da_tela(ctx, "parou")
+            ctx.parar_com_aviso(
+                "Parei: o personagem levou dano e depois os peixes pararam de morder. Ele deve ter "
+                "morrido e voltado em outro lugar (ou foi empurrado). Leve-o de volta para a beira "
+                "da água e aperte Iniciar.")
         if falhas >= FALHAS_SEGUIDAS_MAX:
             self.foto_da_tela(ctx, "parou")
             ctx.parar_com_aviso(
-                f"Parei: {falhas} voltas seguidas sem nenhum peixe morder (uns 15 min). O jogo "
+                f"Parei: {falhas} voltas seguidas sem nenhum peixe morder (uns 5 min). O jogo "
                 "pode ter caído ou o personagem saiu da beira da água. Confira e aperte Iniciar.")
 
         achou = {"aviso": False, "medidor": False, "centro": None}
@@ -376,6 +388,28 @@ class PescarProjectSlayers(Tarefa):
         if segundos > 0:
             ctx.status(f"Coletando (segurando T por {segundos:.0f} s)…")
             ctx.segurar_tecla("t", segundos)
+
+    def conferir_vida(self, ctx):
+        """Olha a barra de vida. Se ela cair, avisa (ALERTA vai para o Discord) e lembra a hora."""
+        try:
+            w, h = ctx.tela()
+            foto = ctx.foto_area(0, h * 0.88, w * 0.2, h * 0.98)
+            n = ctx.procurar(foto, *VIDA_COR, passo=1)["n"]
+        except Exception:
+            return
+        e2 = self.esc * self.esc
+        if n < 40 * e2:
+            return                              # barra escondida (minijogo, menu): não dá para ler
+        self.vida_max = max(getattr(self, "vida_max", 0), n)
+        vida = n / self.vida_max
+        if vida < VIDA_DANO and getattr(self, "dano_em", None) is None:
+            self.dano_em = time.perf_counter()
+            ctx.registrar(f"ALERTA: o personagem está levando dano (vida em ~{round(100 * vida)}%). "
+                          "Pode ser um demônio ou outro jogador perto da água.")
+            self.foto_da_tela(ctx, "dano")
+        elif (vida >= 0.98 and getattr(self, "dano_em", None) is not None and self.sem_mordida == 0
+              and time.perf_counter() - self.dano_em > 120):
+            self.dano_em = None                 # 2 min depois, vida cheia e ainda mordendo: passou
 
     def foto_barra(self, ctx):
         """Foto da barra de itens (embaixo, no meio da tela)."""
