@@ -45,6 +45,7 @@ except ImportError:
 
 import visao
 import tarefas as tf
+import discord_avisos
 
 try:
     import winsound  # só existe no Windows
@@ -1231,6 +1232,10 @@ class App:
     def __init__(self, root):
         self.root = root
         self.cfg = carregar_config()
+        try:   # avisos no Discord rodam em segundo plano (só mandam algo se tiver link)
+            discord_avisos.iniciar_em_segundo_plano()
+        except Exception:
+            pass
         self.executor = Executor()
         self.gravador = Gravador(lambda: self.executor.area_proibida)
         self.fila = queue.Queue()         # teclas vindas do "ouvinte" global
@@ -1941,6 +1946,8 @@ class App:
         self.v_topo = tk.BooleanVar(value=self.cfg["no_topo"])
         self._interruptor(linha, self.v_topo, self._mudou_topo).pack(side="right")
 
+        self._montar_discord(pagina)
+
         s = self._secao(pagina, "Atalhos", ultimo=True)
         self._rotulo(s, "Clique numa tecla para trocar o atalho.", cor="fraco",
                      tamanho=8).pack(anchor="w", pady=(0, px(6)))
@@ -1962,6 +1969,80 @@ class App:
             b.pack(side="right")
             self.b_atalhos[chave] = b
             self.controles.append(b)
+
+    # ---- avisos no Discord (cada pessoa cola o link do webhook do próprio servidor)
+    def _montar_discord(self, pagina):
+        dcfg = discord_avisos.ler_config()
+        s = self._secao(pagina, "Avisos no Discord")
+        linha = self._linha(s, "Mandar avisos da pesca",
+                            dica="Peixes pegos, resumo a cada 30 min e alerta se travar")
+        self.v_discord = tk.BooleanVar(value=bool(dcfg.get("ligado", True)))
+        self._interruptor(linha, self.v_discord, self._salvar_discord).pack(side="right")
+        self._rotulo(s, "Link do webhook do seu canal (Ctrl+V para colar):", cor="suave",
+                     tamanho=9).pack(anchor="w", pady=(px(8), px(4)))
+        self.v_webhook = tk.StringVar(value=dcfg.get("webhook", ""))
+        e = tk.Entry(s, textvariable=self.v_webhook, show="•",
+                     bg=COR["campo"], fg=COR["texto"], insertbackground=COR["texto"],
+                     relief="flat", font=fonte(10), highlightthickness=1,
+                     highlightbackground=COR["borda"], highlightcolor=COR["destaque"])
+        e.pack(fill="x", ipady=px(5))
+        e.bind("<FocusOut>", lambda _: self._salvar_discord())
+        e.bind("<Return>", lambda _: self._testar_discord())
+        botoes = tk.Frame(s, bg=COR["fundo"])
+        botoes.pack(fill="x", pady=(px(8), 0))
+        self.b_testar_discord = Botao(botoes, "Testar", self._testar_discord, estilo="chip",
+                                      tamanho=9, padx=12, pady=5, raio=6)
+        self.b_testar_discord.pack(side="right")
+        self.lbl_discord = self._rotulo(botoes, "", cor="fraco", tamanho=8)
+        self.lbl_discord.config(wraplength=px(380), justify="left")
+        self.lbl_discord.pack(side="left")
+        dica = self._rotulo(s, "Como pegar o link: no Discord, clique na engrenagem do canal > "
+                               "Integrações > Webhooks > Novo webhook > Copiar URL do webhook. "
+                               "O link fica só neste PC.", cor="fraco", tamanho=8)
+        dica.config(wraplength=px(460), justify="left")
+        dica.pack(anchor="w", pady=(px(6), 0))
+        self._mostrar_estado_discord()
+
+    def _salvar_discord(self):
+        dcfg = discord_avisos.ler_config()
+        dcfg["webhook"] = self.v_webhook.get().strip().strip('"')
+        dcfg["ligado"] = bool(self.v_discord.get())
+        try:
+            discord_avisos.salvar_config(dcfg)
+        except OSError as e:
+            self._mensagem(f"Não consegui salvar o link do Discord: {e}", "erro", 8)
+        self._mostrar_estado_discord()
+
+    def _mostrar_estado_discord(self):
+        url = self.v_webhook.get().strip()
+        if not url:
+            texto, cor = "Sem link: os avisos estão desligados.", "fraco"
+        elif not discord_avisos.webhook_valido(url.strip('"')):
+            texto, cor = "Esse link não parece um webhook do Discord.", "vermelho"
+        elif not self.v_discord.get():
+            texto, cor = "Desligado.", "fraco"
+        else:
+            texto, cor = "Ligado: os avisos vão para o seu canal.", "verde"
+        self.lbl_discord.config(text=texto, fg=COR[cor])
+
+    def _testar_discord(self):
+        self._salvar_discord()
+        url = self.v_webhook.get()
+        self.lbl_discord.config(text="Enviando teste…", fg=COR["suave"])
+
+        resultado = []      # o envio roda em outra thread; a tela só é mexida aqui na principal
+
+        def esperar():
+            if not resultado:
+                self.root.after(150, esperar)
+                return
+            ok, texto = resultado[0]
+            self.lbl_discord.config(text=texto, fg=COR["verde" if ok else "vermelho"])
+            self._mensagem(texto, "ok" if ok else "erro", 8)
+
+        threading.Thread(target=lambda: resultado.append(discord_avisos.testar(url)),
+                         daemon=True).start()
+        esperar()
 
     # ------------------------------------------------- atualização da tela
     def _atualizar_tudo(self):

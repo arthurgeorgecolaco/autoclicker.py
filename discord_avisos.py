@@ -7,14 +7,17 @@ do Discord por um webhook:
   - alerta se a pesca travar (diário parado) ou ficar muito tempo sem pegar peixe;
   - alerta se o AutoClicker der erro.
 
-Não mexe no AutoClicker: só lê o diário. Pode abrir antes ou depois dele.
-O link do webhook fica em discord_config.json (fora do GitHub). Na primeira vez, o programa
-pede o link e manda uma mensagem de teste.
+Cada pessoa usa o próprio servidor: cola o link do webhook do seu canal na aba Opções do
+AutoClicker ("Avisos no Discord") e aperta Testar. O app liga os avisos sozinho ao abrir.
+O link fica em discord_config.json, só neste PC (fora do GitHub).
+Só lê o diário: não mexe na pesca. Também dá para rodar sozinho: py discord_avisos.py
 """
 
 import json
 import re
+import socket
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -25,6 +28,7 @@ ARQUIVO_CONFIG = PASTA / "discord_config.json"
 ARQUIVO_REGISTRO = PASTA / "registro_tarefas.txt"
 
 PADRAO = {
+    "ligado": True,                  # a chave "Avisos no Discord" da aba Opções
     "webhook": "",
     "resumo_minutos": 30,            # 0 = sem resumo periódico
     "alerta_sem_atividade_min": 3,   # diário parado (travou, pausou ou o PC/jogo fechou)
@@ -89,8 +93,8 @@ def enviar(cfg, titulo, texto="", cor=COR_INFO, campos=None, marcar=False, tenta
                 time.sleep(min(espera, 30))
                 continue
             if e.code in (401, 403, 404):
-                log(f"O Discord recusou o webhook (erro {e.code}). O link pode ter sido apagado. "
-                    f"Apague o arquivo discord_config.json e abra de novo para colar outro link.")
+                log(f"O Discord recusou o link (erro {e.code}). O webhook pode ter sido apagado: "
+                    f"crie outro e cole na aba Opções.")
                 return False
             log(f"Erro {e.code} ao mandar para o Discord.")
         except (urllib.error.URLError, OSError) as e:
@@ -99,8 +103,16 @@ def enviar(cfg, titulo, texto="", cor=COR_INFO, campos=None, marcar=False, tenta
     return False
 
 
+ultimo_erro = ""
+
+
 def log(texto):
-    print(time.strftime("%H:%M:%S"), texto, flush=True)
+    global ultimo_erro
+    ultimo_erro = texto
+    try:
+        print(time.strftime("%H:%M:%S"), texto, flush=True)
+    except (OSError, ValueError, AttributeError):   # app sem janela de texto (pythonw)
+        pass
 
 
 # ---------------------------------------------------------------- utilidades
@@ -287,6 +299,66 @@ class Vigia:
             log("Alerta: sem peixe.")
 
 
+# ---------------------------------------------------------------- rodando junto com o app
+_trava = None
+
+
+def pegar_vaga():
+    """Só um vigia por PC (senão cada aviso chegaria duas vezes): ocupa uma porta local."""
+    global _trava
+    if _trava is not None:
+        return True
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.bind(("127.0.0.1", 47653))
+    except OSError:
+        s.close()
+        return False
+    _trava = s
+    return True
+
+
+def testar(url):
+    """Manda uma mensagem de teste. Devolve (deu_certo, texto para mostrar)."""
+    url = (url or "").strip().strip('"')
+    if not webhook_valido(url):
+        return False, "Esse link não é um webhook do Discord (começa com https://discord.com/api/webhooks/)."
+    cfg = dict(ler_config(), webhook=url)
+    if enviar(cfg, "✅ Funcionou!", "Os avisos da pesca vão chegar neste canal.", COR_OK, tentativas=1):
+        return True, "Mensagem de teste enviada! Confira o canal no Discord."
+    return False, ultimo_erro or "Não consegui enviar. Confira o link e a internet."
+
+
+def iniciar_em_segundo_plano():
+    """Chamado pelo AutoClicker ao abrir. Lê discord_config.json a cada volta, então ligar,
+    desligar ou trocar o link na aba Opções vale na hora. Devolve False se já tem outro vigia."""
+    if not pegar_vaga():
+        return False
+
+    def laco():
+        vigia = None
+        while True:
+            try:
+                cfg = ler_config()
+                ativo = cfg.get("ligado", True) and webhook_valido(cfg.get("webhook", ""))
+                if not ativo:
+                    vigia = None
+                elif vigia is None:
+                    vigia = Vigia(cfg)
+                    vigia.pular_para_o_fim()
+                else:
+                    vigia.cfg = cfg
+                    for linha in vigia.ler_novas():
+                        vigia.processar(linha)
+                    vigia.conferir_tempo()
+            except Exception as e:      # um problema nos avisos nunca derruba o app
+                log(f"Problema nos avisos do Discord: {e}")
+            time.sleep(1)
+
+    threading.Thread(target=laco, daemon=True, name="avisos-discord").start()
+    return True
+
+
 # ---------------------------------------------------------------- primeira vez
 def configurar():
     cfg = ler_config()
@@ -319,6 +391,9 @@ def configurar():
 
 def main():
     cfg = configurar()
+    if not pegar_vaga():
+        print("Os avisos já estão ligados (no AutoClicker ou em outra janela). Pode fechar esta.")
+        return
     if "--teste" in sys.argv:
         ok = enviar(cfg, "🧪 Teste", "Se você está vendo isto, os avisos estão funcionando.", COR_INFO,
                     [("🐟 Peixes", "123"), ("⏱️ Tempo", "1 h 05 min")], marcar=True)
