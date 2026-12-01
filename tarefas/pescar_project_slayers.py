@@ -55,7 +55,8 @@ DENSIDADE_TECLA = 0.6               # a tecla acesa enche ~75% do quadradinho
 # lugar da tecla. Então: aperta só a tecla que está acesa AGORA. Tecla apagada = não aperta
 # (o programa antigo completava "3 apertos" e apertava A depois do peixe pego: o boneco andava).
 TEMPO_TECLA = 0.05                  # quanto tempo A/D fica apertada (o Roblox vê)
-INTERVALO_TECLA = 0.12              # entre um aperto e o próximo enquanto a tecla está acesa
+INTERVALO_TECLA = 0.12              # entre uma olhada e outra das teclas
+REPETIR_TECLA = 0.6                 # mesma tecla ainda acesa sem ✓ por esse tempo = o jogo não viu: aperta de novo
 DIST_TECLA = 270                    # A e D ficam a essa distância do centro do anel (em 1072p)
 # Ícone do mouse embaixo do medidor (vídeos de 30/11 e 01/12): é o JOGO dizendo o que fazer.
 # Botão esquerdo VERDE = segure; mouse todo branco (com setas vermelhas piscando) = solte.
@@ -853,6 +854,9 @@ class PescarProjectSlayers(Tarefa):
         proxima_tecla = 0.0
         tecla_presa, soltar_tecla_em = None, 0.0
         ultima_acesa, ultima_vez_acesa = None, -10.0
+        # um aperto por tecla acesa (v27): apertar de novo enquanto a tela ainda mostrava a
+        # tecla velha "furava a ordem" quando o jogo já tinha passado para a próxima
+        apertada, apertada_em, apagou_depois, vista_antes = None, -10.0, True, None
         apertos = {"a": 0, "d": 0}
         icone_estado, icone_desde = None, 0.0
         olhadas = olhadas_icone = discordou = 0
@@ -901,16 +905,24 @@ class PescarProjectSlayers(Tarefa):
                             if anel >= 60 * e2 and anel > anel_max:
                                 acesa, anel_max = tecla, anel
                     apertar = None
+                    if acesa != apertada:
+                        apagou_depois = True      # ✓, tecla apagada ou a outra tecla: pode a próxima
                     if acesa and agora - ultimo_medidor < 0.4:
                         if acesa != ultima_acesa or agora - ultima_vez_acesa > 0.6:
                             ctx.registrar(f"Minijogo: {acesa.upper()} acesa")
                         ultima_acesa, ultima_vez_acesa = acesa, agora
-                        apertar = acesa
+                        # só aperta se a tecla apareceu em duas olhadas seguidas (tela já trocou)
+                        # e se ainda não apertou ESTA vez que ela acendeu
+                        if vista_antes == acesa and (acesa != apertada or apagou_depois
+                                                     or agora - apertada_em > REPETIR_TECLA):
+                            apertar = acesa
+                    vista_antes = acesa
                     if apertar:
                         apertou_agora = apertar
                         ctx.apertar_tecla(apertar)
                         tecla_presa, soltar_tecla_em = apertar, agora + TEMPO_TECLA
                         apertos[apertar] += 1
+                        apertada, apertada_em, apagou_depois = apertar, agora, False
                         proxima_tecla = agora + INTERVALO_TECLA
                 verm = ctx.procurar(img, *VERMELHO_VIVO, passo=2)
                 verde = ctx.procurar(img, *VERDE, passo=2)
@@ -947,7 +959,11 @@ class PescarProjectSlayers(Tarefa):
                     certos += 1
                 if certo:
                     certo_visto_em = agora
-                forte = vermelho or verde["n"] >= 400 * e2
+                # vermelho só conta com algum sinal do medidor junto: um tapete/telhado vermelho
+                # atrás do medidor deixava o minijogo "vivo" até 45 s depois da fuga (01/12)
+                tem_medidor = (ponteiro is not None or verde["n"] >= 100 * e2
+                               or escuro["n"] >= 150 * e2)
+                forte = (vermelho and tem_medidor) or verde["n"] >= 400 * e2
                 if forte:
                     ultimo_forte = agora
                 # o verde-escuro sozinho só vale por pouco tempo: vitórias-régias e grama têm

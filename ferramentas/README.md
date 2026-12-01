@@ -41,3 +41,10 @@ duas versões lado a lado).
   IGNORA=0.3: 1229; NOITE=1: 1088; CEGO=1: 999.
 - Diário real da noite de 01/12 (v22): 83% dos minijogos viraram peixe, 161 por hora,
   fugas com A/D 23% e sem A/D 9%.
+
+## v27 (01/12/2026)
+
+- Vídeos: os mesmos peixes da v24, com bem menos apertos de A/D (video4 A=1, video2 A=3 D=2)
+  e os mesmos "A/D certos": um aperto por tecla acesa.
+- Medidor sumindo com fundo vermelho atrás (tapete): o minijogo acaba em 6 s (antes 20-45 s).
+- Simulação de 8 h igual à v24 (1240 / 1229 / 1088 / 999).
