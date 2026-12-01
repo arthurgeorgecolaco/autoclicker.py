@@ -48,3 +48,12 @@ duas versões lado a lado).
   e os mesmos "A/D certos": um aperto por tecla acesa.
 - Medidor sumindo com fundo vermelho atrás (tapete): o minijogo acaba em 6 s (antes 20-45 s).
 - Simulação de 8 h igual à v24 (1240 / 1229 / 1088 / 999).
+
+## v28 (01/12/2026)
+
+- Jeito antigo solta ANTES do vermelho: no lado direito, se o ícone do jogo manda soltar ou se o
+  ponteiro, na velocidade atual, vai passar do fim do verde em 0,15 s. Nas fugas do vídeo do OBS
+  (17h) ele segurava com o ponteiro subindo +22 → +60 em 0,3 s e a linha arrebentava no vermelho.
+- Vídeos: mesmos peixes. O "discordou" sobe no replay porque o vídeo pula 10 quadros/s e a
+  velocidade fica exagerada; no jogo de verdade a regra só soltaria 5-14 olhadas a mais por minijogo
+  (conferido nos CSV das fugas).

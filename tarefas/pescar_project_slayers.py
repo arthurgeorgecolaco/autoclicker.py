@@ -21,6 +21,7 @@ ensinar nada. A câmera balança: durante o minijogo ele vai "seguindo" o medido
 from datetime import datetime
 import json
 import math
+import os
 import shutil
 import struct
 import time
@@ -81,6 +82,7 @@ ALTURA_REF = 1072                   # altura da tela nos vídeos (o resto é pro
 DENSIDADE_DOURADO = 0.9            # peixe do meio dourado enche ~100%; brilhos/bolinhas ficam abaixo de ~0,75
 DENSIDADE_AVISO = 0.45              # "!" enche ~50-90% do quadradinho; brilhos no máx. ~33%
 SEGURANCA_VERMELHO = 0.25           # depois de ver vermelho fica solto pelo menos isso (s)
+ANTECIPA = 0.15                     # v28: onde o ponteiro estará daqui a isso (s); se passar do verde, solta já
 TEMPO_SUMIDO_FIM = 1.0              # medidor fora da tela por esse tempo = pesca acabou
 TEMPO_MAX_MINIJOGO = 45
 TEMPO_SO_ESCURO = 5.0              # só verde-escuro (sem verde vivo nem vermelho) por isso = acabou
@@ -857,6 +859,7 @@ class PescarProjectSlayers(Tarefa):
         # um aperto por tecla acesa (v27): apertar de novo enquanto a tela ainda mostrava a
         # tecla velha "furava a ordem" quando o jogo já tinha passado para a próxima
         apertada, apertada_em, apagou_depois, vista_antes = None, -10.0, True, None
+        ponteiro_antes, t_antes = None, -10.0
         apertos = {"a": 0, "d": 0}
         icone_estado, icone_desde = None, 0.0
         olhadas = olhadas_icone = discordou = 0
@@ -928,6 +931,7 @@ class PescarProjectSlayers(Tarefa):
                 verde = ctx.procurar(img, *VERDE, passo=2)
                 escuro = ctx.procurar(img, *VERDE_ESCURO, passo=2)
                 azul = False
+                zona = None
                 centro_anel, ponteiro, setas = self.ler_ponteiro(foto, centro_anel or (cx, cy + 140 * e),
                                                                   centro_anel)
                 if setas is None:
@@ -1015,6 +1019,19 @@ class PescarProjectSlayers(Tarefa):
                 if ponteiro is not None and ponteiro < LIMITE_ESQUERDA:
                     azul = True                     # lado esquerdo: segura, diga o ícone o que disser
                     vermelho = False
+                # v28: no lado direito, solta ANTES do vermelho. Nas fugas de 01/12 17h o jeito antigo
+                # segurava com o ponteiro subindo rápido (+22 → +60 em 0,3 s, ícone mandando soltar),
+                # ele passava longe no vermelho e a linha arrebentava.
+                vel = 0.0
+                if ponteiro is not None and ponteiro_antes is not None and 0.04 <= agora - t_antes < 0.3:
+                    vel = (ponteiro - ponteiro_antes) / max(agora - t_antes, 0.01)
+                if ponteiro is not None and ponteiro >= 0:
+                    fim_verde = zona[1] if zona else 20
+                    if (ponteiro + vel * ANTECIPA > fim_verde
+                            or (icone_ok and icone == "soltar")):
+                        ultimo_vermelho = agora
+                if ponteiro is None or agora - t_antes >= 0.04:
+                    ponteiro_antes, t_antes = ponteiro, agora
                 segurando_antigo = azul or (not cliques and agora - ultimo_vermelho >= SEGURANCA_VERMELHO)
                 pelo_icone = jeito == "icone" and icone_ok and not cliques and not azul
                 segurando = (icone == "segurar") if pelo_icone else segurando_antigo
