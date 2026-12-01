@@ -1609,9 +1609,9 @@ class App:
         self.lbl_desc_tarefa.config(wraplength=px(460), justify="left")
         self.lbl_desc_tarefa.pack(anchor="w", pady=(px(6), 0))
 
-        s = self._secao(pagina, "Ensinar ao programa")
-        self.quadro_alvos = tk.Frame(s, bg=COR["fundo"])
-        self.quadro_alvos.pack(fill="x")
+        # a parte "Ensinar ao programa" saiu da tela (pedido do arthur, 01/12): a pesca acha
+        # tudo sozinha. O quadro continua existindo, só não aparece.
+        self.quadro_alvos = tk.Frame(pagina, bg=COR["fundo"])
 
         s = self._secao(pagina, "Ajustes", ultimo=True)
         self.quadro_ajustes = tk.Frame(s, bg=COR["fundo"])
