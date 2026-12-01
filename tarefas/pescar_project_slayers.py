@@ -72,6 +72,8 @@ TENTATIVAS_VARA = 4
 CLIQUES_POR_SEGUNDO = 10
 # Troca sozinho o jeito de puxar quando os peixes começam a escapar em sequência
 # (noite de 30/11: pegava 88% às 16h30 e 0% depois das 23h, sempre do mesmo jeito)
+CLIQUES_NO_AVISO = 3                # cliques no "!" se o jogo não começar o minijogo
+TOQUE_AVISO = 0.08                  # clique no "!" um pouco mais longo (o de 0,03 s às vezes falhava)
 FUGAS_PARA_TROCAR = 6
 # Caixa-preta: guarda o que aconteceu nos últimos peixes que escaparam (para descobrir o porquê)
 PASTA_DIAGNOSTICO = ARQUIVO_REGISTRO.parent / "diagnostico"
@@ -273,13 +275,31 @@ class PescarProjectSlayers(Tarefa):
         self.sem_mordida = 0
 
         # 2. clicar no "!" para começar o minijogo
+        #    (01/12: às vezes o jogo não via o clique e o programa lançava de novo, o que
+        #    recolhia a linha: parecia um clique duplo. Agora o clique é mais longo e, se o
+        #    "!" continua lá sem minijogo, clica de novo no "!" em vez de lançar.)
         if not achou["medidor"]:
             ctx.status("Peixe! Clicando…")
-            ctx.clicar()
-            if not ctx.esperar_ate(lambda: achou.update(self.olhar(ctx)) or achou["medidor"],
-                                   3.0, intervalo=0.03):
-                ctx.status("O minijogo não começou. Tentando de novo…")
-                ctx.esperar(1.5)
+            for tentativa in range(CLIQUES_NO_AVISO):
+                ctx.segurar(TOQUE_AVISO)
+                if ctx.esperar_ate(lambda: achou.update(self.olhar(ctx)) or achou["medidor"],
+                                   1.0, intervalo=0.03):
+                    break
+                if not achou["aviso"]:
+                    # o "!" sumiu sem minijogo: espera mais um pouco, ele pode estar abrindo
+                    ctx.esperar_ate(lambda: achou.update(self.olhar(ctx)) or achou["medidor"],
+                                    1.5, intervalo=0.03)
+                    break
+                ctx.registrar("O jogo não viu o clique no \"!\". Clicando de novo.")
+            if not achou["medidor"]:
+                ctx.registrar("O minijogo não começou. Recolhendo a linha antes de lançar de novo.")
+                ctx.soltar_tudo()
+                if tem_slot and self.disco:
+                    self.apertar_vara(ctx, False)
+                    ctx.esperar(0.3)
+                    self.apertar_vara(ctx, True)
+                else:
+                    ctx.esperar(1.5)
                 return falhas + 1
 
         # 3. minijogo
