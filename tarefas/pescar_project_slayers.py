@@ -60,6 +60,7 @@ DENSIDADE_TECLA = 0.6               # a tecla acesa enche ~75% do quadradinho
 # (o programa antigo completava "3 apertos" e apertava A depois do peixe pego: o boneco andava).
 TEMPO_TECLA = 0.05                  # quanto tempo A/D fica apertada (o Roblox vê)
 INTERVALO_TECLA = 0.12              # entre uma olhada e outra das teclas
+OLHADAS_MIN = 6                     # olhadas por segundo no minijogo abaixo disso = lento (avisa)
 MAX_SEM_CERTO = 3                   # apertos de A/D seguidos sem ✓: depois disso para (o boneco anda)
 REPETIR_TECLA = 0.6                 # mesma tecla ainda acesa sem ✓ por esse tempo = o jogo não viu: aperta de novo
 DIST_TECLA = 270                    # A e D ficam a essa distância do centro do anel (em 1072p)
@@ -1234,7 +1235,17 @@ class PescarProjectSlayers(Tarefa):
                           f"{'dourado' if self.viu_dourado else 'sem dourado'}, "
                           f"jeito {jeito}, A/D certos {certos}, "
                           f"ícone lido {round(100 * olhadas_icone / max(1, olhadas))}%, "
-                          f"discordou {round(100 * discordou / max(1, olhadas_icone))}%")
+                          f"discordou {round(100 * discordou / max(1, olhadas_icone))}%, "
+                          f"olhadas/s {olhadas / max(0.1, time.perf_counter() - inicio):.0f}")
+            # v33: na noite de 02/12 cada olhada levava ~0,45 s (normal: ~0,06) e só 33% dos
+            # peixes vinham. Avisa (Discord) no máximo a cada 30 min se ficar lento assim.
+            ritmo = olhadas / max(0.1, time.perf_counter() - inicio)
+            if (olhadas >= 10 and ritmo < OLHADAS_MIN
+                    and time.perf_counter() - getattr(self, "avisou_lento", -1e9) > 1800):
+                self.avisou_lento = time.perf_counter()
+                ctx.registrar(f"ALERTA: o macro está lento ({ritmo:.0f} olhadas por segundo no "
+                              f"minijogo; o normal é uns 15). Feche programas pesados (OBS...) e "
+                              f"pesque no lugar de sempre, sem muito verde/vermelho atrás do medidor.")
             if not self.viu_dourado:
                 self.guardar_caixa_preta(ctx)
             self.caixa, self.fotos_caixa = [], []

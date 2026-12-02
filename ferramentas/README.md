@@ -85,3 +85,9 @@ duas versões lado a lado).
 - Coleta com T (pedido do arthur): 3 etapas, T segurado 2,5 s em cada, solto 0,5 s entre elas.
   O ajuste "Coletar com T" agora tem "Não coletar" ou "3 etapas de 2,5 s". O replay usa
   segundos_t=0 (o vídeo não reage ao T). Vídeos e simulação iguais.
+
+## v33 (02/12/2026)
+
+- Noite 02/12 01:35-09:05 (v32, coleta T, outro lugar com câmera bem perto): 458 de 1400 (33%),
+  61/h. Cada olhada do minijogo levava ~0,45 s (normal ~0,06 s): o macro reagia tarde.
+  Resumo do minijogo ganhou "olhadas/s" e um ALERTA (no máx. a cada 30 min) abaixo de 6/s.
