@@ -107,3 +107,4 @@ duas versões lado a lado).
 
 - **v36 (02/12):** v35 + fotos LARGAS do desafio A/D na caixa-preta (`fuga_*/teclas/`, nome = o que o programa achou: `viu-a/d/nada`, densidade e anel de cada lado). Só diagnóstico, a pesca não muda. Motivo: a leitura troca A com D (fugas de 02/12 manhã).
 - **v37 (02/12):** v36 + toque do S mais leve (0,3 s → 0,08 s), pedido do arthur: andava demais.
+- **v38 (02/12):** A/D: espera 0,3 s com a tecla acesa antes do 1º aperto (aperto com anel cheio o jogo ignora) e aperta de novo quando a MESMA tecla volta com o anel cheio (etapa nova D, D). Visto nas fotos fuga_*/teclas da rodada 10:49-12:11.

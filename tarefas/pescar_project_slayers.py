@@ -58,6 +58,13 @@ DENSIDADE_TECLA = 0.6               # a tecla acesa enche ~75% do quadradinho
 TEMPO_TECLA = 0.05                  # quanto tempo A/D fica apertada (o Roblox vê)
 INTERVALO_TECLA = 0.12              # entre uma olhada e outra das teclas
 MAX_SEM_CERTO = 3                   # apertos de A/D seguidos sem ✓: depois disso para (o boneco anda)
+# v38: a MESMA tecla pode vir em duas etapas seguidas (ex.: D, D). O jogo não apaga a tecla
+# entre elas: o anel amarelo (cronômetro) só volta a ficar cheio. Fotos das fugas de 02/12:
+# o anel caía 1029 → 593 e pulava para 794 = etapa nova, e o programa não apertava de novo.
+# v38: aperto logo que a tecla acende (anel ainda cheio) o jogo IGNORA: nas fotos de 02/12 o
+# 1º aperto (~0,1 s depois de acender) nunca valeu e só a repetição 0,6 s depois contava.
+ESPERA_TECLA = 0.3                  # espera a tecla ficar acesa isso antes do 1º aperto (s)
+ANEL_PULO = 120                     # o anel cresceu pelo menos isso (e 15%) = etapa nova
 REPETIR_TECLA = 0.6                 # mesma tecla ainda acesa sem ✓ por esse tempo = o jogo não viu: aperta de novo
 DIST_TECLA = 270                    # A e D ficam a essa distância do centro do anel (em 1072p)
 # Ícone do mouse embaixo do medidor (vídeos de 30/11 e 01/12): é o JOGO dizendo o que fazer.
@@ -884,6 +891,8 @@ class PescarProjectSlayers(Tarefa):
         # v29: cada A/D apertado sem desafio na tela ANDA com o boneco. Na rodada de 01/12 17:20
         # sobraram ~90 apertos sem ✓ (tecla "acesa" por engano, 3 apertos) e o boneco acabou na água.
         sem_certo, repetiu, avisou_trava = 0, 0, False
+        anel_antes = None                  # (tecla, anel) da última olhada com tecla acesa
+        etapa_desde = 0.0                  # quando a etapa do A/D de agora começou
         apertos = {"a": 0, "d": 0}
         icone_estado, icone_desde = None, 0.0
         olhadas = olhadas_icone = discordou = 0
@@ -947,6 +956,17 @@ class PescarProjectSlayers(Tarefa):
                     apertar = None
                     if acesa != apertada:
                         apagou_depois = True      # ✓, tecla apagada ou a outra tecla: pode a próxima
+                    # v38: mesma tecla, anel cheio de novo = etapa nova (o aperto anterior valeu)
+                    if (acesa and anel_antes and anel_antes[0] == acesa
+                            and anel_max >= anel_antes[1] + max(ANEL_PULO * e2, 0.15 * anel_antes[1])):
+                        if acesa == apertada and not apagou_depois:
+                            ctx.registrar(f"Minijogo: {acesa.upper()} de novo (etapa nova, anel cheio)")
+                        apagou_depois = True
+                        sem_certo = 0
+                        etapa_desde = agora
+                    elif acesa and not (ultima_acesa == acesa and agora - ultima_vez_acesa < 0.3):
+                        etapa_desde = agora           # acendeu agora (ou trocou de tecla)
+                    anel_antes = (acesa, anel_max) if acesa else None
                     if acesa and agora - ultimo_medidor < 0.4:
                         if acesa != ultima_acesa or agora - ultima_vez_acesa > 0.6:
                             ctx.registrar(f"Minijogo: {acesa.upper()} acesa")
@@ -954,7 +974,7 @@ class PescarProjectSlayers(Tarefa):
                         # só aperta se a tecla apareceu em duas olhadas seguidas (tela já trocou)
                         # e se ainda não apertou ESTA vez que ela acendeu
                         nova = acesa != apertada or apagou_depois
-                        if vista_antes == acesa and (nova or (repetiu < 1 and
+                        if vista_antes == acesa and agora - etapa_desde >= ESPERA_TECLA and (nova or (repetiu < 1 and
                                                               agora - apertada_em > REPETIR_TECLA)):
                             apertar = acesa
                             repetiu = 0 if nova else repetiu + 1
