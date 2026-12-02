@@ -11,6 +11,7 @@ da pesca (`tarefas/pescar_project_slayers.py`) antes de entregar, e para ler o d
 | `extrair_quadros.sh` | Recria os quadros dos vídeos (10 por segundo) a partir dos vídeos dos arquivos do projeto |
 | `sim_noite.py` | Simula 8 horas com um jogo falso cheio de problemas (tecla ignorada, clique ignorado...) |
 | `teste_aprendizado.py` | Testa a escolha automática do jeito de puxar e o arquivo `aprendizado_pesca.json` |
+| `teste_dourado.py` | Testa o detector do peixe dourado nas fotos da caixa-preta (`diagnostico` do PC) |
 | `teste_tarefas.py`, `teste_gui.py` | Testam a aba Tarefas e as abas do aplicativo (precisam de tela: `xvfb-run`) |
 
 ## Como rodar (na nuvem, a partir da pasta do repositório)
@@ -108,3 +109,4 @@ duas versões lado a lado).
 - **v36 (02/12):** v35 + fotos LARGAS do desafio A/D na caixa-preta (`fuga_*/teclas/`, nome = o que o programa achou: `viu-a/d/nada`, densidade e anel de cada lado). Só diagnóstico, a pesca não muda. Motivo: a leitura troca A com D (fugas de 02/12 manhã).
 - **v37 (02/12):** v36 + toque do S mais leve (0,3 s → 0,08 s), pedido do arthur: andava demais.
 - **v38 (02/12):** A/D: espera 0,3 s com a tecla acesa antes do 1º aperto (aperto com anel cheio o jogo ignora) e aperta de novo quando a MESMA tecla volta com o anel cheio (etapa nova D, D). Visto nas fotos fuga_*/teclas da rodada 10:49-12:11.
+- **v39 (02/12, revisão geral):** (1) peixe dourado também procurado num quadrado em volta do centro do anel (`peixe_dourado`, OURO_MINIMO 1200 px): a tela de raridade (estrelas + diamantes) fazia peixe pego contar como fuga (~8 na rodada 10:49); (2) leitura do ponteiro e da zona verde só no pedaço da foto que importa: mesmo resultado (0 diferenças em 3447 olhadas dos 5 vídeos, também perto das bordas), 9 → 3,5 ms por olhada; (3) `salvar_png` por fatias (mesmos bytes, metade do tempo); (4) caixa-preta guarda fotos espalhadas até o FIM do minijogo (antes só as 12 primeiras). Replay dos 5 vídeos nos dois jeitos: todos os eventos iguais à v38. `teste_dourado.py <pasta diagnostico>` testa o detector nas fotos do PC.

@@ -88,6 +88,13 @@ APRENDER_EXPLORAR = 8               # 1 a cada 8 peixes testa o outro jeito
 
 ALTURA_REF = 1072                   # altura da tela nos vídeos (o resto é proporcional)
 DENSIDADE_DOURADO = 0.9            # peixe do meio dourado enche ~100%; brilhos/bolinhas ficam abaixo de ~0,75
+# v39: o peixe dourado também é procurado num quadrado em volta do CENTRO DO ANEL (o mesmo
+# lugar sempre). O jeito antigo usa quadradinhos fixos de 24 px perto do arco verde e falhava
+# quando aparece a tela de raridade (estrelas + diamantes azuis): na rodada de 02/12 10:49,
+# ~8 peixes PEGOS foram contados como fuga. Medido: peixe dourado = 1600 a 4000 pixels
+# dourados no quadrado; peixe branco, bolinhas e bola amarela do anel = no máximo ~400.
+OURO_MEIO = 55                      # meio lado do quadrado em volta do centro do anel (em 1072p)
+OURO_MINIMO = 1200                  # pixels dourados no quadrado = peixe dourado (em 1072p)
 DENSIDADE_AVISO = 0.45              # "!" enche ~50-90% do quadradinho; brilhos no máx. ~33%
 SEGURANCA_VERMELHO = 0.25           # depois de ver vermelho fica solto pelo menos isso (s)
 ANTECIPA = 0.15                     # v28: onde o ponteiro estará daqui a isso (s); se passar do verde, solta já
@@ -118,12 +125,12 @@ FOTOS_POR_FUGA = 12
 FOTOS_TECLAS_MAX = 24               # guarda as últimas N (vão para fuga_*/teclas/)
 FOTO_TECLA_INTERVALO = 0.15         # no máximo uma foto a cada isso (s)
 FOTOS_TELA = 20                     # fotos da tela quando os peixes param de morder
-FOTOS_SEM_MORDIDA = (6, 30)
+FOTOS_SEM_MORDIDA = (6, 30)         # na 6ª e na 30ª volta seguida sem mordida (e ao parar)
 # Barra de vida (vermelha, embaixo à esquerda). Em 01/12 15:47 o personagem apanhou enquanto
 # pescava (tela vermelha), morreu, voltou na vila e o programa ficou 12 min lançando no chão.
 VIDA_COR = (205, 25, 10), 30
 VIDA_DANO = 0.85                    # abaixo disto (da barra cheia): está levando dano -> ALERTA
-VOLTAS_DEPOIS_DO_DANO = 3           # depois do dano, tantas voltas sem mordida = morreu -> para         # na 6ª e na 30ª volta seguida sem mordida (e ao parar)
+VOLTAS_DEPOIS_DO_DANO = 3           # depois do dano, tantas voltas sem mordida = morreu -> para
 FALHAS_SEGUIDAS_MAX = 25           # ~5 min sem nenhum peixe morder (jogo caiu? saiu da água?): para
 INTERVALO_S = 30 * 60               # a cada quanto tempo recua com S
 TEMPO_S = 0.08                      # quanto tempo segura S: só um toque (0,3 s andava demais)
@@ -145,9 +152,13 @@ def salvar_png(caminho, img, passo=1):
     linhas = []
     for y in range(0, img.h, passo):
         i, f = y * w * 4, (y + 1) * w * 4
-        rgb = bytearray()
-        for b, g, r in zip(d[i:f:4 * passo], d[i + 1:f:4 * passo], d[i + 2:f:4 * passo]):
-            rgb += bytes((r, g, b))
+        # v39: fatias (feitas em C) em vez de pixel a pixel: o mesmo PNG, e a caixa-preta de
+        # uma fuga (até 36 fotos) é salva na metade do tempo, antes de lançar de novo.
+        azul = d[i:f:4 * passo]
+        rgb = bytearray(3 * len(azul))
+        rgb[0::3] = d[i + 2:f:4 * passo]
+        rgb[1::3] = d[i + 1:f:4 * passo]
+        rgb[2::3] = azul
         linhas.append(b"\x00" + bytes(rgb))
     largura, altura = len(linhas[0]) // 3 if linhas else 0, len(linhas)
 
@@ -661,6 +672,14 @@ class PescarProjectSlayers(Tarefa):
             i = m.find(b"\x01", i + 1)
         return out
 
+    def _pontos_perto(self, foto, cor_tol, cx, cy, raio):
+        """Os pontos da cor só no quadrado que cobre o círculo (cx, cy, raio). Dá os mesmos
+        pontos de dentro do círculo que procurar na foto inteira, mas olha bem menos pixels
+        (v39: a leitura do ponteiro e da zona verde ficou ~3x mais rápida)."""
+        caixa = foto.recorte(int(cx - raio - 2 - foto.x), int(cy - raio - 2 - foto.y),
+                             int(cx + raio + 2 - foto.x), int(cy + raio + 2 - foto.y))
+        return self._pontos(caixa, *cor_tol)
+
     def ler_ponteiro(self, foto, estimado, anterior=None):
         """Lê o medidor em volta do peixe do meio.
         Devolve (centro, ângulo do ponteiro branco em graus (0 = topo, + = direita) ou None,
@@ -672,7 +691,7 @@ class PescarProjectSlayers(Tarefa):
         e = self.esc
         r = RAIO_ANEL * e
         ex, ey = estimado
-        peixe = [p for p in self._pontos(foto, *PEIXE_CINZA)
+        peixe = [p for p in self._pontos_perto(foto, PEIXE_CINZA, ex, ey, 70 * e)
                  if (p[0] - ex) ** 2 + (p[1] - ey) ** 2 < (70 * e) ** 2]
         if len(peixe) >= 150 * e * e:
             cx = sum(p[0] for p in peixe) / len(peixe)
@@ -686,9 +705,9 @@ class PescarProjectSlayers(Tarefa):
 
         def raio2(p):
             return (p[0] - cx) ** 2 + (p[1] - cy) ** 2
-        agulha = [p for p in self._pontos(foto, *PONTEIRO_BRANCO)
+        agulha = [p for p in self._pontos_perto(foto, PONTEIRO_BRANCO, cx, cy, 1.25 * r)
                   if (0.8 * r) ** 2 < raio2(p) < (1.25 * r) ** 2]
-        setas = sum(1 for p in self._pontos(foto, *VERMELHO_VIVO)
+        setas = sum(1 for p in self._pontos_perto(foto, VERMELHO_VIVO, cx, cy, SETAS_ATE * r)
                     if (SETAS_DE * r) ** 2 < raio2(p) < (SETAS_ATE * r) ** 2)
         if len(agulha) < 40 * e * e:
             return (cx, cy), None, setas
@@ -726,14 +745,26 @@ class PescarProjectSlayers(Tarefa):
                 return tecla
         return None
 
+    def peixe_dourado(self, foto, centro):
+        """O peixe do meio está dourado? Conta os pixels dourados num quadrado em volta do
+        centro do anel (as bolinhas amarelas do anel ficam de fora: estão a ~90 px)."""
+        if not centro:
+            return False
+        e = self.esc
+        m = OURO_MEIO * e
+        caixa = self._recorte_tela(foto, centro[0] - m, centro[1] - m, centro[0] + m, centro[1] + m)
+        return caixa is not None and visao.procurar(caixa, *AMARELO_AVISO)["n"] >= OURO_MINIMO * e * e
+
     def zona_verde(self, foto, centro):
         """Ângulos (início, fim) da zona verde do anel, ou None. Ela muda de tamanho a cada
         peixe; à esquerda dela fica a zona AZUL (linha frouxa) e à direita a VERMELHA."""
         e = self.esc
         r = RAIO_ANEL * e
         cx, cy = centro
+        caixa = foto.recorte(int(cx - 1.2 * r - 2 - foto.x), int(cy - 1.2 * r - 2 - foto.y),
+                             int(cx + 1.2 * r + 2 - foto.x), int(cy + 1.2 * r + 2 - foto.y))
         angulos = sorted(math.degrees(math.atan2(x - cx, cy - y))
-                         for x, y in self._pontos(foto, *VERDE) + self._pontos(foto, *VERDE_ESCURO)
+                         for x, y in self._pontos(caixa, *VERDE) + self._pontos(caixa, *VERDE_ESCURO)
                          if (0.85 * r) ** 2 < (x - cx) ** 2 + (y - cy) ** 2 < (1.2 * r) ** 2)
         if len(angulos) < 200 * e * e:
             return None
@@ -767,8 +798,12 @@ class PescarProjectSlayers(Tarefa):
             linhas += [";".join(str(v) for v in c) for c in self.caixa]
             (pasta / "minijogo.csv").write_text("\n".join(linhas), encoding="utf-8")
             fotos = self.fotos_caixa
-            passo = max(1, len(fotos) // FOTOS_POR_FUGA)
-            for t, foto in fotos[::passo][:FOTOS_POR_FUGA]:
+            if len(fotos) > FOTOS_POR_FUGA:
+                # espalhadas pelo minijogo e SEMPRE com a última (a hora da fuga). Antes ficava só
+                # com as 12 primeiras e a fuga de minijogos de mais de ~6 s nunca saía na foto.
+                ultima = len(fotos) - 1
+                fotos = [fotos[round(i * ultima / (FOTOS_POR_FUGA - 1))] for i in range(FOTOS_POR_FUGA)]
+            for t, foto in fotos:
                 salvar_png(pasta / f"{t:05.1f}s.png", foto)
             if getattr(self, "fotos_teclas", None):
                 (pasta / "teclas").mkdir(exist_ok=True)
@@ -1075,9 +1110,10 @@ class PescarProjectSlayers(Tarefa):
                 # peixe dourado = pegou. Só vale o peixe do MEIO do medidor (abaixo do arco),
                 # bem cheio de amarelo, em 3 olhadas seguidas, e ainda dourado no fim.
                 ouro = ctx.procurar(img, *AMARELO_AVISO, passo=2, bloco=bloco)
-                dourado_agora = (ouro["dens"] >= DENSIDADE_DOURADO
-                                 and abs(ouro["bx"] - cx) <= 80 * e
-                                 and 95 * e <= ouro["by"] - cy <= 200 * e)
+                dourado_agora = ((ouro["dens"] >= DENSIDADE_DOURADO
+                                  and abs(ouro["bx"] - cx) <= 80 * e
+                                  and 95 * e <= ouro["by"] - cy <= 200 * e)
+                                 or self.peixe_dourado(foto, centro_anel or (cx, cy + 140 * e)))
                 dourado_seguido = dourado_seguido + 1 if dourado_agora else 0
                 if dourado_seguido >= 3 and not self.viu_dourado:
                     ctx.registrar("Peixe ficou dourado (pegou).")
