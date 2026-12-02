@@ -66,6 +66,13 @@ MAX_SEM_CERTO = 3                   # apertos de A/D seguidos sem ✓: depois di
 ESPERA_TECLA = 0.3                  # espera a tecla ficar acesa isso antes do 1º aperto (s)
 ANEL_PULO = 120                     # o anel cresceu pelo menos isso (e 15%) = etapa nova
 REPETIR_TECLA = 0.6                 # mesma tecla ainda acesa sem ✓ por esse tempo = o jogo não viu: aperta de novo
+# v40: as BOLINHAS embaixo da tecla contam as etapas que faltam (amarela = falta). Nas fugas de
+# 02/12 (rodada da v39) o anel quase não "pulava" entre etapas da mesma tecla (A, A, A): o
+# programa achava que era a mesma etapa, apertava 2 vezes e a 3ª etapa ficava sem aperto até o
+# tempo acabar (4 das 6 fugas com A/D que tinham fotos). Bolinha amarela a menos = etapa nova.
+BOLINHA_DY = (54, 90)               # faixa das bolinhas abaixo do centro da tecla (em 1072p)
+BOLINHA_DX = 50                     # meia largura da faixa
+BOLINHA_PIXELS = 104                # pixels amarelos de uma bolinha (em 1072p)
 DIST_TECLA = 270                    # A e D ficam a essa distância do centro do anel (em 1072p)
 # Ícone do mouse embaixo do medidor (vídeos de 30/11 e 01/12): é o JOGO dizendo o que fazer.
 # Botão esquerdo VERDE = segure; mouse todo branco (com setas vermelhas piscando) = solte.
@@ -745,6 +752,19 @@ class PescarProjectSlayers(Tarefa):
                 return tecla
         return None
 
+    def bolinhas_faltando(self, foto, bx, by):
+        """Quantas bolinhas amarelas (etapas que faltam) há embaixo da tecla, com (bx, by) = centro
+        dos pixels claros da tecla (o centro do "bloco" fica preso numa grade e erra até 40 px).
+        None se não der para ler (fora da foto). Fotos de 02/12: 3 → 2 → 1 bem separados."""
+        if bx is None:
+            return None
+        e = self.esc
+        caixa = self._recorte_tela(foto, bx - BOLINHA_DX * e, by + BOLINHA_DY[0] * e,
+                                   bx + BOLINHA_DX * e, by + BOLINHA_DY[1] * e)
+        if caixa is None:
+            return None
+        return round(visao.procurar(caixa, *ANEL_TECLA)["n"] / (BOLINHA_PIXELS * e * e))
+
     def peixe_dourado(self, foto, centro):
         """O peixe do meio está dourado? Conta os pixels dourados num quadrado em volta do
         centro do anel (as bolinhas amarelas do anel ficam de fora: estão a ~90 px)."""
@@ -927,6 +947,8 @@ class PescarProjectSlayers(Tarefa):
         # sobraram ~90 apertos sem ✓ (tecla "acesa" por engano, 3 apertos) e o boneco acabou na água.
         sem_certo, repetiu, avisou_trava = 0, 0, False
         anel_antes = None                  # (tecla, anel) da última olhada com tecla acesa
+        bolinhas_ref = None                # (tecla, bolinhas amarelas) no começo da etapa de agora
+        bolinhas_menos = 0                 # olhadas seguidas com menos bolinhas que a referência
         etapa_desde = 0.0                  # quando a etapa do A/D de agora começou
         apertos = {"a": 0, "d": 0}
         icone_estado, icone_desde = None, 0.0
@@ -967,13 +989,14 @@ class PescarProjectSlayers(Tarefa):
                     # (peixe dourado = pegou: o minijogo acabou e A/D agora ANDA com o boneco)
                     y1, y2 = int(cy + 60 * e - oy), int(cy + 220 * e - oy)
                     acesa, anel_max = None, 0
-                    medidas = {}
+                    medidas, achados = {}, {}
                     for tecla, x1, x2 in (("a", cx - lado_l, cx - 200 * e),
                                           ("d", cx + 200 * e, cx + lado_l)):
                         lado = foto.recorte(int(x1 - ox), y1, int(x2 - ox), y2)
                         # tecla acesa = quadradinho claro + anel amarelo em volta (neve não tem anel).
                         # Se as duas parecerem acesas, vale a que tem mais anel.
-                        dens = ctx.procurar(lado, *TECLA, passo=2, bloco=bloco)["dens"]
+                        achados[tecla] = ctx.procurar(lado, *TECLA, passo=2, bloco=bloco)
+                        dens = achados[tecla]["dens"]
                         anel = ctx.procurar(lado, *ANEL_TECLA, passo=2)["n"] if dens >= DENSIDADE_TECLA else 0
                         medidas[tecla] = (dens, anel)
                         if dens >= DENSIDADE_TECLA:
@@ -991,11 +1014,27 @@ class PescarProjectSlayers(Tarefa):
                     apertar = None
                     if acesa != apertada:
                         apagou_depois = True      # ✓, tecla apagada ou a outra tecla: pode a próxima
+                    # v40: bolinhas amarelas que faltam embaixo da tecla acesa
+                    faltam = (self.bolinhas_faltando(foto, achados[acesa]["x"], achados[acesa]["y"])
+                              if acesa else None)
+                    if faltam is None or not bolinhas_ref or bolinhas_ref[0] != acesa:
+                        bolinhas_ref = (acesa, faltam) if faltam is not None else None
+                        bolinhas_menos = 0
+                    elif faltam < bolinhas_ref[1]:
+                        bolinhas_menos += 1           # 2 olhadas seguidas: não é foto tremida
+                    else:
+                        bolinhas_menos = 0
+                        if faltam > bolinhas_ref[1]:
+                            bolinhas_ref = (acesa, faltam)   # desafio novo (bolinhas cheias de novo)
+                    bolinha_foi = bolinhas_menos >= 2
+                    if bolinha_foi:
+                        bolinhas_ref, bolinhas_menos = (acesa, faltam), 0
                     # v38: mesma tecla, anel cheio de novo = etapa nova (o aperto anterior valeu)
-                    if (acesa and anel_antes and anel_antes[0] == acesa
-                            and anel_max >= anel_antes[1] + max(ANEL_PULO * e2, 0.15 * anel_antes[1])):
+                    if acesa and (bolinha_foi or (anel_antes and anel_antes[0] == acesa and anel_max
+                                                  >= anel_antes[1] + max(ANEL_PULO * e2, 0.15 * anel_antes[1]))):
                         if acesa == apertada and not apagou_depois:
-                            ctx.registrar(f"Minijogo: {acesa.upper()} de novo (etapa nova, anel cheio)")
+                            motivo = "bolinha" if bolinha_foi else "anel cheio"
+                            ctx.registrar(f"Minijogo: {acesa.upper()} de novo (etapa nova, {motivo})")
                         apagou_depois = True
                         sem_certo = 0
                         etapa_desde = agora
@@ -1009,8 +1048,11 @@ class PescarProjectSlayers(Tarefa):
                         # só aperta se a tecla apareceu em duas olhadas seguidas (tela já trocou)
                         # e se ainda não apertou ESTA vez que ela acendeu
                         nova = acesa != apertada or apagou_depois
-                        if vista_antes == acesa and agora - etapa_desde >= ESPERA_TECLA and (nova or (repetiu < 1 and
-                                                              agora - apertada_em > REPETIR_TECLA)):
+                        # sem bolinha lida: só 1 repetição (como na v39). Com bolinha: a etapa
+                        # continua igual = o jogo não viu o aperto, então pode repetir mais uma vez
+                        max_repetir = 2 if faltam else 1
+                        if vista_antes == acesa and agora - etapa_desde >= ESPERA_TECLA and (nova or (
+                                repetiu < max_repetir and agora - apertada_em > REPETIR_TECLA)):
                             apertar = acesa
                             repetiu = 0 if nova else repetiu + 1
                         if apertar and sem_certo >= MAX_SEM_CERTO:
