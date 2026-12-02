@@ -69,7 +69,8 @@ def enviar(cfg, titulo, texto="", cor=COR_INFO, campos=None, marcar=False, tenta
     if texto:
         embed["description"] = texto
     if campos:
-        embed["fields"] = [{"name": n, "value": str(v), "inline": True} for n, v in campos]
+        embed["fields"] = [{"name": n, "value": str(v), "inline": "\n" not in str(v) and n != "🎒 Itens pescados"}
+                           for n, v in campos]
     corpo = {"username": "Pesca", "embeds": [embed]}
     mid = str(cfg.get("mencionar_id", "")).strip()
     if marcar and mid.isdigit():
@@ -126,6 +127,16 @@ def milhar(n):
     return f"{n:,}".replace(",", ".")
 
 
+def ler_item(texto):
+    """'Refinement Ore x3' -> ('Refinement Ore', 3). Sem 'xN' conta 1. '?' = não deu para ler."""
+    texto = texto.strip()
+    m = re.match(r"^(.*?)\s*[xX×]\s*(\d+)$", texto)
+    nome, qtd = (m.group(1).strip(), int(m.group(2))) if m else (texto, 1)
+    if not nome or nome == "?":
+        nome = "Não identificado"
+    return nome[:60], max(1, min(qtd, 9999))
+
+
 # ---------------------------------------------------------------- vigia do diário
 class Vigia:
     def __init__(self, cfg):
@@ -140,6 +151,7 @@ class Vigia:
         self.peixes = 0
         self.peixes_base = 0           # contagem ao começar (o contador do app pode não começar do 0)
         self.fugas = 0
+        self.itens = {}                # "Refinement Ore": 12 (linhas "ITEM: nome xN" do diário)
         self.ultima_linha_t = time.time()
         self.ultimo_peixe_t = time.time()
         self.prox_resumo = None
@@ -231,7 +243,11 @@ class Vigia:
             enviar(self.cfg, "✅ A pesca voltou a andar", "", COR_OK)
             self.alertou_parado = False
 
-        if msg.startswith("O peixe escapou"):
+        if msg.startswith("ITEM:"):
+            nome, qtd = ler_item(msg[5:])
+            if nome:
+                self.itens[nome] = self.itens.get(nome, 0) + qtd
+        elif msg.startswith("O peixe escapou"):
             self.fugas += 1
         elif msg.startswith("ALERTA:"):
             enviar(self.cfg, "⚠️ Alerta da pesca", msg[7:].strip()[:1000], COR_AVISO)
@@ -258,6 +274,12 @@ class Vigia:
         if por_hora is not None:
             campos.append(("📈 Por hora", f"{por_hora:.0f}"))
         campos.append(("💨 Escaparam", f"{self.fugas}" + (f" ({100 * self.fugas / total:.0f}%)" if total else "")))
+        if self.itens:
+            ordem = sorted(self.itens.items(), key=lambda kv: (-kv[1], kv[0]))
+            linhas = [f"{milhar(q)}x {n}" for n, q in ordem[:15]]
+            if len(ordem) > 15:
+                linhas.append(f"… e mais {len(ordem) - 15} tipos")
+            campos.append(("🎒 Itens pescados", "\n".join(linhas)[:1000]))
         return campos
 
     def terminar(self, motivo):
