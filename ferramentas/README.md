@@ -79,3 +79,9 @@ duas versões lado a lado).
   de repente. Ficou 4 min tentando até o "25 voltas sem mordida".
 - Agora: 2 vezes seguidas "não consegui deixar a vara..." sem minijogo no meio = ALERTA + foto +
   para (~30 s). Isso só aconteceu nas duas vezes que o boneco foi para a água.
+
+## v32 (02/12/2026)
+
+- Coleta com T (pedido do arthur): 3 etapas, T segurado 2,5 s em cada, solto 0,5 s entre elas.
+  O ajuste "Coletar com T" agora tem "Não coletar" ou "3 etapas de 2,5 s". O replay usa
+  segundos_t=0 (o vídeo não reage ao T). Vídeos e simulação iguais.

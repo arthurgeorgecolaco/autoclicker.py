@@ -170,6 +170,9 @@ VIDA_COR = (205, 25, 10), 30
 VIDA_DANO = 0.85                    # abaixo disto (da barra cheia): está levando dano -> ALERTA
 VOLTAS_DEPOIS_DO_DANO = 3           # depois do dano, tantas voltas sem mordida = morreu -> para         # na 6ª e na 30ª volta seguida sem mordida (e ao parar)
 FALHAS_SEGUIDAS_MAX = 25           # ~5 min sem nenhum peixe morder (jogo caiu? saiu da água?): para
+ETAPAS_T = 3                        # coleta com T: 3 telas...
+SEGURAR_T = 2.5                     # ...cada uma com T segurado 2,5 s
+PAUSA_ETAPA_T = 0.5                 # T solto entre uma tela e a próxima
 PAUSA_ENTRE_PESCAS = 1.5           # depois do T: o jogo ignora o clique enquanto coleta
 TEMPO_VARA_GUARDADA = 0.8          # vara fora da mão (além dos 0,8 s da conferência): o jogo coleta o peixe
 TEMPO_EQUIPAR = 1.0                # depois de pegar a vara de novo, antes de lançar
@@ -251,8 +254,8 @@ class PescarProjectSlayers(Tarefa):
          "padrao": "15", "opcoes": [(str(n), f"{n} s") for n in (5, 8, 10, 15, 20, 30, 60)]},
         {"id": "coleta", "nome": "Como coletar o peixe", "tipo": "escolha", "padrao": "t",
          "opcoes": [("t", "Segurar T"), ("guardar", "Guardar a vara e pegar de novo")]},
-        {"id": "segundos_t", "nome": "Coletar: segurar T por", "tipo": "escolha",
-         "padrao": "3", "opcoes": [("0", "Não coletar")] + [(str(n), f"{n} s") for n in range(1, 7)]},
+        {"id": "segundos_t", "nome": "Coletar com T", "tipo": "escolha",
+         "padrao": "3x2.5", "opcoes": [("0", "Não coletar"), ("3x2.5", "3 etapas de 2,5 s")]},
         {"id": "so_no_jogo", "nome": "Só agir com o Roblox na frente", "tipo": "bool",
          "padrao": True},
     ]
@@ -447,10 +450,14 @@ class PescarProjectSlayers(Tarefa):
             ctx.status(f"Pegando a vara de novo (tecla {slot})…")
             self.apertar_vara(ctx, True)
             return
-        segundos = float(aj.get("segundos_t", "3"))
-        if segundos > 0:
-            ctx.status(f"Coletando (segurando T por {segundos:.0f} s)…")
-            ctx.segurar_tecla("t", segundos)
+        if aj.get("segundos_t", "3x2.5") == "0":
+            return
+        # v32 (pedido do arthur): a coleta com T tem 3 telas; em cada uma, T segurado 2,5 s
+        for etapa in range(1, ETAPAS_T + 1):
+            ctx.status(f"Coletando: etapa {etapa} de {ETAPAS_T} (segurando T por 2,5 s)…")
+            ctx.segurar_tecla("t", SEGURAR_T)
+            ctx.esperar(PAUSA_ETAPA_T)
+        self.foto_do_item(ctx)
 
     def foto_do_item(self, ctx):
         """Foto do aviso do item pescado ("Krathulon / x1") e leitura dele em segundo plano
