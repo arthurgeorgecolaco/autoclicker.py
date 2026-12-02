@@ -106,6 +106,10 @@ CLIQUES_POR_PEIXES = 30             # depois de cair no "clicar rápido", volta 
 PASTA_DIAGNOSTICO = ARQUIVO_REGISTRO.parent / "diagnostico"
 FUGAS_GUARDADAS = 30
 FOTOS_POR_FUGA = 12
+# v36: fotos LARGAS (com as teclas A/D) nos momentos do desafio A/D, para ver por que a
+# leitura troca A com D. Só diagnóstico: não muda como o programa pesca.
+FOTOS_TECLAS_MAX = 24               # guarda as últimas N (vão para fuga_*/teclas/)
+FOTO_TECLA_INTERVALO = 0.15         # no máximo uma foto a cada isso (s)
 FOTOS_TELA = 20                     # fotos da tela quando os peixes param de morder
 FOTOS_SEM_MORDIDA = (6, 30)
 # Barra de vida (vermelha, embaixo à esquerda). Em 01/12 15:47 o personagem apanhou enquanto
@@ -759,6 +763,10 @@ class PescarProjectSlayers(Tarefa):
             passo = max(1, len(fotos) // FOTOS_POR_FUGA)
             for t, foto in fotos[::passo][:FOTOS_POR_FUGA]:
                 salvar_png(pasta / f"{t:05.1f}s.png", foto)
+            if getattr(self, "fotos_teclas", None):
+                (pasta / "teclas").mkdir(exist_ok=True)
+                for nome, foto in self.fotos_teclas:
+                    salvar_png(pasta / "teclas" / f"{nome}.png", foto)
             antigas = sorted(p for p in PASTA_DIAGNOSTICO.iterdir() if p.name.startswith("fuga_"))
             for velha in antigas[:-FUGAS_GUARDADAS]:
                 shutil.rmtree(velha, ignore_errors=True)
@@ -893,6 +901,7 @@ class PescarProjectSlayers(Tarefa):
         self.viu_dourado = False
         # caixa-preta deste peixe: uma linha por olhada + algumas fotos do medidor
         self.caixa, self.fotos_caixa, proxima_foto = [], [], 0.0
+        self.fotos_teclas, ultima_foto_tecla = [], -10.0
         centro_anel = None
         apertou_agora = ""
         try:
@@ -914,15 +923,27 @@ class PescarProjectSlayers(Tarefa):
                     # (peixe dourado = pegou: o minijogo acabou e A/D agora ANDA com o boneco)
                     y1, y2 = int(cy + 60 * e - oy), int(cy + 220 * e - oy)
                     acesa, anel_max = None, 0
+                    medidas = {}
                     for tecla, x1, x2 in (("a", cx - lado_l, cx - 200 * e),
                                           ("d", cx + 200 * e, cx + lado_l)):
                         lado = foto.recorte(int(x1 - ox), y1, int(x2 - ox), y2)
                         # tecla acesa = quadradinho claro + anel amarelo em volta (neve não tem anel).
                         # Se as duas parecerem acesas, vale a que tem mais anel.
-                        if ctx.procurar(lado, *TECLA, passo=2, bloco=bloco)["dens"] >= DENSIDADE_TECLA:
-                            anel = ctx.procurar(lado, *ANEL_TECLA, passo=2)["n"]
+                        dens = ctx.procurar(lado, *TECLA, passo=2, bloco=bloco)["dens"]
+                        anel = ctx.procurar(lado, *ANEL_TECLA, passo=2)["n"] if dens >= DENSIDADE_TECLA else 0
+                        medidas[tecla] = (dens, anel)
+                        if dens >= DENSIDADE_TECLA:
                             if anel >= 60 * e2 and anel > anel_max:
                                 acesa, anel_max = tecla, anel
+                    # v36: foto larga enquanto alguma tecla parece acesa (ou logo depois de apertar)
+                    if ((acesa or agora - apertada_em < 1.5 or any(d >= DENSIDADE_TECLA for d, _ in medidas.values()))
+                            and agora - ultima_foto_tecla >= FOTO_TECLA_INTERVALO):
+                        ultima_foto_tecla = agora
+                        nome = (f"{agora - inicio:06.2f}s_viu-{acesa or 'nada'}"
+                                f"_A{medidas['a'][0]:.2f}-{medidas['a'][1]}"
+                                f"_D{medidas['d'][0]:.2f}-{medidas['d'][1]}")
+                        self.fotos_teclas.append((nome, metade(foto)))
+                        del self.fotos_teclas[:-FOTOS_TECLAS_MAX]
                     apertar = None
                     if acesa != apertada:
                         apagou_depois = True      # ✓, tecla apagada ou a outra tecla: pode a próxima
@@ -1127,4 +1148,4 @@ class PescarProjectSlayers(Tarefa):
                           f"discordou {round(100 * discordou / max(1, olhadas_icone))}%")
             if not self.viu_dourado:
                 self.guardar_caixa_preta(ctx)
-            self.caixa, self.fotos_caixa = [], []
+            self.caixa, self.fotos_caixa, self.fotos_teclas = [], [], []

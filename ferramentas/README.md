@@ -104,3 +104,5 @@ duas versões lado a lado).
 - Pedido do arthur: exatamente a versão da rodada de 94-96% (v29, 6739a45) e só o S a cada
   30 min por cima. v30-v34 (leitura do item, parar com a vara, T em 3 etapas, alerta de lento)
   ficam no histórico do git. Ajuste no PC: coleta = "Guardar a vara e pegar de novo".
+
+- **v36 (02/12):** v35 + fotos LARGAS do desafio A/D na caixa-preta (`fuga_*/teclas/`, nome = o que o programa achou: `viu-a/d/nada`, densidade e anel de cada lado). Só diagnóstico, a pesca não muda. Motivo: a leitura troca A com D (fugas de 02/12 manhã).
