@@ -62,8 +62,9 @@ def webhook_valido(url):
 
 
 # ---------------------------------------------------------------- envio
-def enviar(cfg, titulo, texto="", cor=COR_INFO, campos=None, marcar=False, tentativas=3):
-    """Manda uma mensagem (embed) para o webhook. Devolve True se o Discord aceitou."""
+def enviar(cfg, titulo, texto="", cor=COR_INFO, campos=None, marcar=False, tentativas=3, foto=None):
+    """Manda uma mensagem (embed) para o webhook. Devolve True se o Discord aceitou.
+    foto: caminho de um .png para ir junto (aparece dentro da mensagem)."""
     embed = {"title": titulo, "color": cor,
              "footer": {"text": "AutoClicker • " + time.strftime("%d/%m %H:%M")}}
     if texto:
@@ -76,14 +77,33 @@ def enviar(cfg, titulo, texto="", cor=COR_INFO, campos=None, marcar=False, tenta
     if marcar and mid.isdigit():
         corpo["content"] = f"<@{mid}>"
         corpo["allowed_mentions"] = {"users": [mid]}
-    dados = json.dumps(corpo).encode("utf-8")
+    tipo = "application/json"
+    imagem = None
+    if foto:
+        try:
+            imagem = Path(foto).read_bytes()
+            if len(imagem) > 9 * 1024 * 1024:     # limite do Discord para webhook (~10 MB)
+                imagem = None
+        except OSError:
+            imagem = None
+    if imagem:
+        embed["image"] = {"url": "attachment://foto.png"}
+        limite = "----pesca" + str(int(time.time() * 1000))
+        dados = (f"--{limite}\r\nContent-Disposition: form-data; name=\"payload_json\"\r\n"
+                 f"Content-Type: application/json\r\n\r\n").encode() + json.dumps(corpo).encode("utf-8") + (
+                 f"\r\n--{limite}\r\nContent-Disposition: form-data; name=\"files[0]\"; "
+                 f"filename=\"foto.png\"\r\nContent-Type: image/png\r\n\r\n").encode() + imagem + (
+                 f"\r\n--{limite}--\r\n").encode()
+        tipo = f"multipart/form-data; boundary={limite}"
+    else:
+        dados = json.dumps(corpo).encode("utf-8")
     for i in range(tentativas):
         req = urllib.request.Request(
             cfg["webhook"].strip(), data=dados, method="POST",
-            headers={"Content-Type": "application/json",
+            headers={"Content-Type": tipo,
                      "User-Agent": "DiscordBot (autoclicker-pesca, 1.0)"})
         try:
-            with urllib.request.urlopen(req, timeout=15):
+            with urllib.request.urlopen(req, timeout=30):
                 return True
         except urllib.error.HTTPError as e:
             if e.code == 429:                       # muitas mensagens: o Discord pede para esperar
@@ -127,6 +147,17 @@ def milhar(n):
     return f"{n:,}".replace(",", ".")
 
 
+def caminho_do_diario(texto):
+    """'diagnostico\\inv_1.png' (relativo à pasta do app) -> caminho, se o arquivo existir."""
+    texto = texto.strip().strip('"').replace("\\", "/")
+    if not texto:
+        return None
+    arquivo = Path(texto)
+    if not arquivo.is_absolute():
+        arquivo = PASTA / arquivo
+    return arquivo if arquivo.is_file() else None
+
+
 def ler_item(texto):
     """'Refinement Ore x3' -> ('Refinement Ore', 3). Sem 'xN' conta 1. '?' = não deu para ler."""
     texto = texto.strip()
@@ -152,6 +183,7 @@ class Vigia:
         self.peixes_base = 0           # contagem ao começar (o contador do app pode não começar do 0)
         self.fugas = 0
         self.itens = {}                # "Refinement Ore": 12 (linhas "ITEM: nome xN" do diário)
+        self.foto_inventario = None    # última foto do inventário (linha "INVENTARIO: arquivo")
         self.ultima_linha_t = time.time()
         self.ultimo_peixe_t = time.time()
         self.prox_resumo = None
@@ -243,7 +275,15 @@ class Vigia:
             enviar(self.cfg, "✅ A pesca voltou a andar", "", COR_OK)
             self.alertou_parado = False
 
-        if msg.startswith("ITEM:"):
+        if msg.startswith("INVENTARIO:"):
+            # foto do inventário tirada pela pesca: vai junto no próximo resumo
+            self.foto_inventario = caminho_do_diario(msg[11:])
+        elif msg.startswith("Foto da tela salva:"):
+            arquivo = caminho_do_diario(msg[19:])
+            if arquivo:
+                enviar(self.cfg, "📷 Foto da tela", "A pesca tirou esta foto porque algo parecia errado.",
+                       COR_AVISO, foto=arquivo)
+        elif msg.startswith("ITEM:"):
             nome, qtd = ler_item(msg[5:])
             if nome:
                 self.itens[nome] = self.itens.get(nome, 0) + qtd
@@ -301,7 +341,9 @@ class Vigia:
             return
         agora = time.time()
         if self.prox_resumo and agora >= self.prox_resumo:
-            enviar(self.cfg, "📊 Resumo da pesca", "", COR_INFO, self.campos())
+            foto, self.foto_inventario = self.foto_inventario, None
+            enviar(self.cfg, "📊 Resumo da pesca", "🎒 Foto do inventário abaixo." if foto else "",
+                   COR_INFO, self.campos(), foto=foto)
             self._agendar_resumo()
 
         lim = float(self.cfg.get("alerta_sem_atividade_min") or 0) * 60
