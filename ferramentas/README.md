@@ -106,3 +106,4 @@ duas versões lado a lado).
   ficam no histórico do git. Ajuste no PC: coleta = "Guardar a vara e pegar de novo".
 
 - **v36 (02/12):** v35 + fotos LARGAS do desafio A/D na caixa-preta (`fuga_*/teclas/`, nome = o que o programa achou: `viu-a/d/nada`, densidade e anel de cada lado). Só diagnóstico, a pesca não muda. Motivo: a leitura troca A com D (fugas de 02/12 manhã).
+- **v37 (02/12):** v36 + toque do S mais leve (0,3 s → 0,08 s), pedido do arthur: andava demais.

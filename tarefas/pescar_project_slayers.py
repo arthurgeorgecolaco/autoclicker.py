@@ -119,7 +119,7 @@ VIDA_DANO = 0.85                    # abaixo disto (da barra cheia): está levan
 VOLTAS_DEPOIS_DO_DANO = 3           # depois do dano, tantas voltas sem mordida = morreu -> para         # na 6ª e na 30ª volta seguida sem mordida (e ao parar)
 FALHAS_SEGUIDAS_MAX = 25           # ~5 min sem nenhum peixe morder (jogo caiu? saiu da água?): para
 INTERVALO_S = 30 * 60               # a cada quanto tempo recua com S
-TEMPO_S = 0.3                       # quanto tempo segura S (um passo curto)
+TEMPO_S = 0.08                      # quanto tempo segura S: só um toque (0,3 s andava demais)
 PAUSA_ENTRE_PESCAS = 1.5           # depois do T: o jogo ignora o clique enquanto coleta
 TEMPO_VARA_GUARDADA = 0.8          # vara fora da mão (além dos 0,8 s da conferência): o jogo coleta o peixe
 TEMPO_EQUIPAR = 1.0                # depois de pegar a vara de novo, antes de lançar
