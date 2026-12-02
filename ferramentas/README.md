@@ -64,3 +64,10 @@ duas versões lado a lado).
   ~90 apertos de A/D sem ✓ (tecla vista "acesa" por 2-3 s, 3 apertos, nenhum aceito). Cada um anda.
 - Agora: no máximo 2 apertos por vez que a tecla acende e, depois de 3 apertos seguidos sem ✓,
   para de apertar até ver um ✓. Vídeos e simulações iguais à v28.
+
+## v30 (02/12/2026)
+
+- Item pescado: depois de guardar a vara, foto do aviso "Nome / x1" ao lado do boneco
+  (`diagnostico/itens/`, últimas 60) e leitura com o OCR do próprio Windows (PowerShell, nada
+  para instalar). Cada item vira "ITEM: nome xN" no diário (formato combinado com o aviso do
+  Discord). Se o OCR falhar 3 vezes seguidas, desliga e avisa uma vez; a pesca não muda.

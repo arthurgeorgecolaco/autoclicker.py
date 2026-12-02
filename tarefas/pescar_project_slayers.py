@@ -22,8 +22,11 @@ from datetime import datetime
 import json
 import math
 import os
+import re
 import shutil
 import struct
+import subprocess
+import threading
 import time
 import traceback
 import zlib
@@ -106,6 +109,59 @@ CLIQUES_POR_PEIXES = 30             # depois de cair no "clicar rápido", volta 
 PASTA_DIAGNOSTICO = ARQUIVO_REGISTRO.parent / "diagnostico"
 FUGAS_GUARDADAS = 30
 FOTOS_POR_FUGA = 12
+# item pescado (v30): o jogo mostra "Nome / x1" ao lado do boneco por ~4 s depois da coleta.
+# O macro tira uma foto dessa área e lê o texto com o OCR que já vem no Windows (PowerShell).
+ITEM_AREA = (0.50, 0.33, 0.82, 0.72)    # x1, y1, x2, y2 em fração da tela
+FOTOS_ITENS = 60                    # fotos de itens guardadas em diagnostico/itens (as mais novas)
+OCR_PS1 = r"""
+param([string]$caminho)
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$null = [Windows.Storage.StorageFile, Windows.Storage, ContentType = WindowsRuntime]
+$null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime]
+$null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics, ContentType = WindowsRuntime]
+$asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+    $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and
+    $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
+function Esperar($op, $tipo) {
+    $t = $asTask.MakeGenericMethod($tipo).Invoke($null, @($op)); $null = $t.Wait(-1); $t.Result }
+$arq = Esperar ([Windows.Storage.StorageFile]::GetFileFromPathAsync($caminho)) ([Windows.Storage.StorageFile])
+$fluxo = Esperar ($arq.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+$dec = Esperar ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($fluxo)) ([Windows.Graphics.Imaging.BitmapDecoder])
+$bmp = Esperar ($dec.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+$ocr = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+if ($ocr -eq $null) { Write-Output 'SEM_OCR'; exit 2 }
+$res = Esperar ($ocr.RecognizeAsync($bmp)) ([Windows.Media.Ocr.OcrResult])
+foreach ($linha in $res.Lines) { Write-Output $linha.Text }
+$fluxo.Dispose()
+"""
+
+
+def ler_itens(texto):
+    """Do texto lido no aviso do jogo, tira os itens: [("Krathulon", 1), ("Zebra Fish", 1)].
+    O aviso é o nome numa linha e "x1" embaixo (às vezes o OCR junta: "Krathulon x1")."""
+    itens, nome = [], None
+    for linha in texto.splitlines():
+        linha = linha.strip()
+        if not linha:
+            continue
+        linha = re.sub(r"([xX×])\s*[lI|!]$", r"\g<1>1", linha)   # o OCR lê "x1" como "xl"
+        junto = re.match(r"^([A-Za-z][A-Za-z' \-]{1,40}?)\s+[xX×]\s*(\d{1,4})$", linha)
+        so_qtd = re.match(r"^[xX×]\s*(\d{1,4})$", linha)
+        if junto:
+            itens.append((junto.group(1).strip(), int(junto.group(2))))
+            nome = None
+        elif so_qtd and nome:
+            itens.append((nome, int(so_qtd.group(1))))
+            nome = None
+        elif re.match(r"^[A-Za-z][A-Za-z' \-]{1,40}$", linha):
+            nome = linha            # nome do item (a quantidade vem na linha de baixo)
+        else:
+            nome = None
+    return itens
+
+
 FOTOS_TELA = 20                     # fotos da tela quando os peixes param de morder
 FOTOS_SEM_MORDIDA = (6, 30)
 # Barra de vida (vermelha, embaixo à esquerda). Em 01/12 15:47 o personagem apanhou enquanto
@@ -213,6 +269,7 @@ class PescarProjectSlayers(Tarefa):
             ctx.parar_com_aviso(
                 "Para coletar guardando a vara, escolha em \"Equipar a vara (tecla)\" o número "
                 "do slot onde a vara está (ex.: 1). É essa tecla que guarda e pega a vara.")
+        self.ocr_falhas = 0           # leitura do item: depois de 3 falhas seguidas, desliga
         self.disco = None             # onde fica o slot da vara na tela (aprende na 1ª troca)
         self.ref_vara = {}            # como o slot fica com a vara (True) e sem (False)
         falhas = 0
@@ -385,6 +442,7 @@ class PescarProjectSlayers(Tarefa):
             if self.apertar_vara(ctx, False) is False:
                 ctx.registrar("Não consegui confirmar a vara guardada (o peixe pode não ter sido coletado).")
             ctx.esperar(TEMPO_VARA_GUARDADA)
+            self.foto_do_item(ctx)
             ctx.status(f"Pegando a vara de novo (tecla {slot})…")
             self.apertar_vara(ctx, True)
             return
@@ -392,6 +450,51 @@ class PescarProjectSlayers(Tarefa):
         if segundos > 0:
             ctx.status(f"Coletando (segurando T por {segundos:.0f} s)…")
             ctx.segurar_tecla("t", segundos)
+
+    def foto_do_item(self, ctx):
+        """Foto do aviso do item pescado ("Krathulon / x1") e leitura dele em segundo plano
+        (não atrasa a pesca). Cada item vira uma linha "ITEM: nome xN" no diário, que o
+        aviso do Discord soma. Só no Windows; se o OCR falhar 3 vezes seguidas, desliga."""
+        if os.name != "nt" or self.ocr_falhas >= 3:
+            return
+        try:
+            w, h = ctx.tela()
+            x1, y1, x2, y2 = ITEM_AREA
+            foto = ctx.foto_area(w * x1, h * y1, w * x2, h * y2)
+            pasta = PASTA_DIAGNOSTICO / "itens"
+            pasta.mkdir(parents=True, exist_ok=True)
+            arquivo = pasta / datetime.now().strftime("item_%Y%m%d_%H%M%S.png")
+            salvar_png(arquivo, foto)
+            for velha in sorted(pasta.glob("item_*.png"))[:-FOTOS_ITENS]:
+                velha.unlink(missing_ok=True)
+        except Exception as erro:          # a foto nunca pode parar a pesca
+            ctx.registrar(f"Não consegui tirar a foto do item: {erro}")
+            return
+        threading.Thread(target=self._ler_item, args=(ctx, arquivo), daemon=True).start()
+
+    def _ler_item(self, ctx, arquivo):
+        try:
+            ps1 = PASTA_DIAGNOSTICO / "ler_item.ps1"
+            if not ps1.exists() or ps1.read_text(encoding="utf-8") != OCR_PS1:
+                ps1.write_text(OCR_PS1, encoding="utf-8")
+            r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                                "-File", str(ps1), str(arquivo)],
+                               capture_output=True, timeout=30,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            texto = r.stdout.decode("utf-8", "replace")
+            if r.returncode != 0 or "SEM_OCR" in texto:
+                raise RuntimeError((texto + r.stderr.decode("utf-8", "replace")).strip()[-200:]
+                                   or f"código {r.returncode}")
+            self.ocr_falhas = 0
+            itens = ler_itens(texto)
+            if not itens:
+                ctx.registrar("ITEM: ? x1")
+            for nome, qtd in itens:
+                ctx.registrar(f"ITEM: {nome} x{qtd}")
+        except Exception as erro:
+            self.ocr_falhas += 1
+            if self.ocr_falhas >= 3:
+                ctx.registrar(f"Não consegui ler o nome do item 3 vezes; parei de tentar ({erro}).")
 
     def conferir_vida(self, ctx):
         """Olha a barra de vida. Se ela cair, avisa (ALERTA vai para o Discord) e lembra a hora."""
