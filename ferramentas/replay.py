@@ -70,7 +70,7 @@ eventos = []
 
 class Ctx(tf.Contexto):
     def __init__(s):
-        s.ajustes = json.loads(os.environ.get("AJ", '{"segundos_t":"0"}'))
+        s.ajustes = json.loads(os.environ.get("AJ", '{"segundos_t":"3"}'))
         s.alvos = {}
         s.preso = False
         s._botoes_presos = set()

@@ -22,11 +22,8 @@ from datetime import datetime
 import json
 import math
 import os
-import re
 import shutil
 import struct
-import subprocess
-import threading
 import time
 import traceback
 import zlib
@@ -60,7 +57,6 @@ DENSIDADE_TECLA = 0.6               # a tecla acesa enche ~75% do quadradinho
 # (o programa antigo completava "3 apertos" e apertava A depois do peixe pego: o boneco andava).
 TEMPO_TECLA = 0.05                  # quanto tempo A/D fica apertada (o Roblox vê)
 INTERVALO_TECLA = 0.12              # entre uma olhada e outra das teclas
-OLHADAS_MIN = 6                     # olhadas por segundo no minijogo abaixo disso = lento (avisa)
 MAX_SEM_CERTO = 3                   # apertos de A/D seguidos sem ✓: depois disso para (o boneco anda)
 REPETIR_TECLA = 0.6                 # mesma tecla ainda acesa sem ✓ por esse tempo = o jogo não viu: aperta de novo
 DIST_TECLA = 270                    # A e D ficam a essa distância do centro do anel (em 1072p)
@@ -110,59 +106,6 @@ CLIQUES_POR_PEIXES = 30             # depois de cair no "clicar rápido", volta 
 PASTA_DIAGNOSTICO = ARQUIVO_REGISTRO.parent / "diagnostico"
 FUGAS_GUARDADAS = 30
 FOTOS_POR_FUGA = 12
-# item pescado (v30): o jogo mostra "Nome / x1" ao lado do boneco por ~4 s depois da coleta.
-# O macro tira uma foto dessa área e lê o texto com o OCR que já vem no Windows (PowerShell).
-ITEM_AREA = (0.50, 0.33, 0.82, 0.72)    # x1, y1, x2, y2 em fração da tela
-FOTOS_ITENS = 60                    # fotos de itens guardadas em diagnostico/itens (as mais novas)
-OCR_PS1 = r"""
-param([string]$caminho)
-$ErrorActionPreference = 'Stop'
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-Add-Type -AssemblyName System.Runtime.WindowsRuntime
-$null = [Windows.Storage.StorageFile, Windows.Storage, ContentType = WindowsRuntime]
-$null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime]
-$null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics, ContentType = WindowsRuntime]
-$asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
-    $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and
-    $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
-function Esperar($op, $tipo) {
-    $t = $asTask.MakeGenericMethod($tipo).Invoke($null, @($op)); $null = $t.Wait(-1); $t.Result }
-$arq = Esperar ([Windows.Storage.StorageFile]::GetFileFromPathAsync($caminho)) ([Windows.Storage.StorageFile])
-$fluxo = Esperar ($arq.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
-$dec = Esperar ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($fluxo)) ([Windows.Graphics.Imaging.BitmapDecoder])
-$bmp = Esperar ($dec.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
-$ocr = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
-if ($ocr -eq $null) { Write-Output 'SEM_OCR'; exit 2 }
-$res = Esperar ($ocr.RecognizeAsync($bmp)) ([Windows.Media.Ocr.OcrResult])
-foreach ($linha in $res.Lines) { Write-Output $linha.Text }
-$fluxo.Dispose()
-"""
-
-
-def ler_itens(texto):
-    """Do texto lido no aviso do jogo, tira os itens: [("Krathulon", 1), ("Zebra Fish", 1)].
-    O aviso é o nome numa linha e "x1" embaixo (às vezes o OCR junta: "Krathulon x1")."""
-    itens, nome = [], None
-    for linha in texto.splitlines():
-        linha = linha.strip()
-        if not linha:
-            continue
-        linha = re.sub(r"([xX×])\s*[lI|!]$", r"\g<1>1", linha)   # o OCR lê "x1" como "xl"
-        junto = re.match(r"^([A-Za-z][A-Za-z' \-]{1,40}?)\s+[xX×]\s*(\d{1,4})$", linha)
-        so_qtd = re.match(r"^[xX×]\s*(\d{1,4})$", linha)
-        if junto:
-            itens.append((junto.group(1).strip(), int(junto.group(2))))
-            nome = None
-        elif so_qtd and nome:
-            itens.append((nome, int(so_qtd.group(1))))
-            nome = None
-        elif re.match(r"^[A-Za-z][A-Za-z' \-]{1,40}$", linha):
-            nome = linha            # nome do item (a quantidade vem na linha de baixo)
-        else:
-            nome = None
-    return itens
-
-
 FOTOS_TELA = 20                     # fotos da tela quando os peixes param de morder
 FOTOS_SEM_MORDIDA = (6, 30)
 # Barra de vida (vermelha, embaixo à esquerda). Em 01/12 15:47 o personagem apanhou enquanto
@@ -173,10 +116,6 @@ VOLTAS_DEPOIS_DO_DANO = 3           # depois do dano, tantas voltas sem mordida 
 FALHAS_SEGUIDAS_MAX = 25           # ~5 min sem nenhum peixe morder (jogo caiu? saiu da água?): para
 INTERVALO_S = 30 * 60               # a cada quanto tempo recua com S
 TEMPO_S = 0.3                       # quanto tempo segura S (um passo curto)
-LER_ITEM = False                    # v34: leitura do item desligada (noite de 02/12 ficou lenta; voltar depois)
-ETAPAS_T = 3                        # coleta com T: 3 telas...
-SEGURAR_T = 2.5                     # ...cada uma com T segurado 2,5 s
-PAUSA_ETAPA_T = 0.5                 # T solto entre uma tela e a próxima
 PAUSA_ENTRE_PESCAS = 1.5           # depois do T: o jogo ignora o clique enquanto coleta
 TEMPO_VARA_GUARDADA = 0.8          # vara fora da mão (além dos 0,8 s da conferência): o jogo coleta o peixe
 TEMPO_EQUIPAR = 1.0                # depois de pegar a vara de novo, antes de lançar
@@ -258,8 +197,8 @@ class PescarProjectSlayers(Tarefa):
          "padrao": "15", "opcoes": [(str(n), f"{n} s") for n in (5, 8, 10, 15, 20, 30, 60)]},
         {"id": "coleta", "nome": "Como coletar o peixe", "tipo": "escolha", "padrao": "t",
          "opcoes": [("t", "Segurar T"), ("guardar", "Guardar a vara e pegar de novo")]},
-        {"id": "segundos_t", "nome": "Coletar com T", "tipo": "escolha",
-         "padrao": "3x2.5", "opcoes": [("0", "Não coletar"), ("3x2.5", "3 etapas de 2,5 s")]},
+        {"id": "segundos_t", "nome": "Coletar: segurar T por", "tipo": "escolha",
+         "padrao": "3", "opcoes": [("0", "Não coletar")] + [(str(n), f"{n} s") for n in range(1, 7)]},
         {"id": "recuar_s", "nome": "A cada 30 min, recuar um passo (S)", "tipo": "bool",
          "padrao": True},
         {"id": "so_no_jogo", "nome": "Só agir com o Roblox na frente", "tipo": "bool",
@@ -278,7 +217,6 @@ class PescarProjectSlayers(Tarefa):
             ctx.parar_com_aviso(
                 "Para coletar guardando a vara, escolha em \"Equipar a vara (tecla)\" o número "
                 "do slot onde a vara está (ex.: 1). É essa tecla que guarda e pega a vara.")
-        self.ocr_falhas = 0           # leitura do item: depois de 3 falhas seguidas, desliga
         self.disco = None             # onde fica o slot da vara na tela (aprende na 1ª troca)
         self.ref_vara = {}            # como o slot fica com a vara (True) e sem (False)
         falhas = 0
@@ -296,7 +234,7 @@ class PescarProjectSlayers(Tarefa):
                 ctx.registrar("Problema ao pegar a vara (continuando):\n" + traceback.format_exc())
         ultimo_s = time.perf_counter()
         while True:
-            # v34 (ideia do arthur): a cada 30 min dá um passinho para trás com S, longe da
+            # (pedido do arthur): a cada 30 min dá um passinho para trás com S, longe da
             # beira, antes de lançar. Evita que o boneco vá escorregando para a água.
             if aj.get("recuar_s", True) and time.perf_counter() - ultimo_s >= INTERVALO_S:
                 ultimo_s = time.perf_counter()
@@ -424,7 +362,6 @@ class PescarProjectSlayers(Tarefa):
         # 3. minijogo
         jeito = self.jeito_de_puxar(ctx)
         pegou = self.minijogo(ctx, achou["centro"], cliques=(jeito == "cliques"), jeito=jeito)
-        self.vara_falhou = 0              # teve minijogo: o boneco está na beira da água
         self.resultado_do_peixe(pegou, jeito, ctx)
         if not pegou:
             # peixe escapou: o macro está funcionando (teve minijogo), então não é "falha"
@@ -460,63 +397,13 @@ class PescarProjectSlayers(Tarefa):
             if self.apertar_vara(ctx, False) is False:
                 ctx.registrar("Não consegui confirmar a vara guardada (o peixe pode não ter sido coletado).")
             ctx.esperar(TEMPO_VARA_GUARDADA)
-            self.foto_do_item(ctx)
             ctx.status(f"Pegando a vara de novo (tecla {slot})…")
             self.apertar_vara(ctx, True)
             return
-        if aj.get("segundos_t", "3x2.5") == "0":
-            return
-        # v32 (pedido do arthur): a coleta com T tem 3 telas; em cada uma, T segurado 2,5 s
-        for etapa in range(1, ETAPAS_T + 1):
-            ctx.status(f"Coletando: etapa {etapa} de {ETAPAS_T} (segurando T por 2,5 s)…")
-            ctx.segurar_tecla("t", SEGURAR_T)
-            ctx.esperar(PAUSA_ETAPA_T)
-        self.foto_do_item(ctx)
-
-    def foto_do_item(self, ctx):
-        """Foto do aviso do item pescado ("Krathulon / x1") e leitura dele em segundo plano
-        (não atrasa a pesca). Cada item vira uma linha "ITEM: nome xN" no diário, que o
-        aviso do Discord soma. Só no Windows; se o OCR falhar 3 vezes seguidas, desliga."""
-        if not LER_ITEM or os.name != "nt" or self.ocr_falhas >= 3:
-            return
-        try:
-            w, h = ctx.tela()
-            x1, y1, x2, y2 = ITEM_AREA
-            foto = ctx.foto_area(w * x1, h * y1, w * x2, h * y2)
-            pasta = PASTA_DIAGNOSTICO / "itens"
-            pasta.mkdir(parents=True, exist_ok=True)
-            arquivo = pasta / datetime.now().strftime("item_%Y%m%d_%H%M%S.png")
-            salvar_png(arquivo, foto)
-            for velha in sorted(pasta.glob("item_*.png"))[:-FOTOS_ITENS]:
-                velha.unlink(missing_ok=True)
-        except Exception as erro:          # a foto nunca pode parar a pesca
-            ctx.registrar(f"Não consegui tirar a foto do item: {erro}")
-            return
-        threading.Thread(target=self._ler_item, args=(ctx, arquivo), daemon=True).start()
-
-    def _ler_item(self, ctx, arquivo):
-        try:
-            ps1 = PASTA_DIAGNOSTICO / "ler_item.ps1"
-            if not ps1.exists() or ps1.read_text(encoding="utf-8") != OCR_PS1:
-                ps1.write_text(OCR_PS1, encoding="utf-8")
-            r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
-                                "-File", str(ps1), str(arquivo)],
-                               capture_output=True, timeout=30,
-                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            texto = r.stdout.decode("utf-8", "replace")
-            if r.returncode != 0 or "SEM_OCR" in texto:
-                raise RuntimeError((texto + r.stderr.decode("utf-8", "replace")).strip()[-200:]
-                                   or f"código {r.returncode}")
-            self.ocr_falhas = 0
-            itens = ler_itens(texto)
-            if not itens:
-                ctx.registrar("ITEM: ? x1")
-            for nome, qtd in itens:
-                ctx.registrar(f"ITEM: {nome} x{qtd}")
-        except Exception as erro:
-            self.ocr_falhas += 1
-            if self.ocr_falhas >= 3:
-                ctx.registrar(f"Não consegui ler o nome do item 3 vezes; parei de tentar ({erro}).")
+        segundos = float(aj.get("segundos_t", "3"))
+        if segundos > 0:
+            ctx.status(f"Coletando (segurando T por {segundos:.0f} s)…")
+            ctx.segurar_tecla("t", segundos)
 
     def conferir_vida(self, ctx):
         """Olha a barra de vida. Se ela cair, avisa (ALERTA vai para o Discord) e lembra a hora."""
@@ -620,17 +507,6 @@ class PescarProjectSlayers(Tarefa):
             ctx.registrar(f"A vara ficou {'na mão' if ficou else 'guardada'} e devia ficar {quer} "
                           f"(estava ao contrário). Apertando {slot} de novo.")
         ctx.registrar(f"Não consegui deixar a vara {quer} depois de {TENTATIVAS_VARA} apertos.")
-        # v31: nadando, o jogo não deixa pegar a vara. Nas noites de 01/12 o boneco caiu na água
-        # e isso só acontecia lá (2-3 vezes seguidas, sem minijogo no meio). Para em ~30 s
-        # e avisa (vai para o Discord), em vez de ficar 5 min clicando.
-        self.vara_falhou = getattr(self, "vara_falhou", 0) + 1
-        if self.vara_falhou >= 2:
-            ctx.registrar("ALERTA: a tecla da vara parou de funcionar. O boneco deve ter caído "
-                          "na água ou saído do lugar.")
-            self.foto_da_tela(ctx, "parou")
-            ctx.parar_com_aviso(
-                "Parei: a vara não entra na mão (2 vezes seguidas). O boneco deve ter caído na "
-                "água ou saído do lugar. Leve-o de volta para a beira da água e aperte Iniciar.")
         self.sem_conferir += 1
         if self.sem_conferir >= 2 and self.disco is not None:
             # o slot pode ter mudado de lugar (janela mexeu, barra mudou): aprende de novo
@@ -1248,17 +1124,7 @@ class PescarProjectSlayers(Tarefa):
                           f"{'dourado' if self.viu_dourado else 'sem dourado'}, "
                           f"jeito {jeito}, A/D certos {certos}, "
                           f"ícone lido {round(100 * olhadas_icone / max(1, olhadas))}%, "
-                          f"discordou {round(100 * discordou / max(1, olhadas_icone))}%, "
-                          f"olhadas/s {olhadas / max(0.1, time.perf_counter() - inicio):.0f}")
-            # v33: na noite de 02/12 cada olhada levava ~0,45 s (normal: ~0,06) e só 33% dos
-            # peixes vinham. Avisa (Discord) no máximo a cada 30 min se ficar lento assim.
-            ritmo = olhadas / max(0.1, time.perf_counter() - inicio)
-            if (olhadas >= 10 and ritmo < OLHADAS_MIN
-                    and time.perf_counter() - getattr(self, "avisou_lento", -1e9) > 1800):
-                self.avisou_lento = time.perf_counter()
-                ctx.registrar(f"ALERTA: o macro está lento ({ritmo:.0f} olhadas por segundo no "
-                              f"minijogo; o normal é uns 15). Feche programas pesados (OBS...) e "
-                              f"pesque no lugar de sempre, sem muito verde/vermelho atrás do medidor.")
+                          f"discordou {round(100 * discordou / max(1, olhadas_icone))}%")
             if not self.viu_dourado:
                 self.guardar_caixa_preta(ctx)
             self.caixa, self.fotos_caixa = [], []

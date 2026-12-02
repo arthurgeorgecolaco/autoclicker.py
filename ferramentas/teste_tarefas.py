@@ -63,7 +63,7 @@ class K:
     def release(s,k): ações.append(("solta_tecla", str(k), time.time()))
 app.executor.mouse = M(); app.executor.teclado = K()
 app.cfg["atraso"]=0
-app._mudou_ajuste_tarefa("segundos_t","3x2.5"); pump(0.2)
+app._mudou_ajuste_tarefa("segundos_t","1"); pump(0.2)
 app.iniciar(); pump(0.4)
 print("estado:", app.estado, "| status:", app.executor.status)
 pump(1.4); n0=len([a for a in ações if a[0]=="click"])
@@ -73,16 +73,16 @@ cena["aviso"]=False; cena["medidor"]=True; pump(0.6)
 print("segurou no verde:", ações[-1][0]=="press", app.executor.status)
 cena["vermelho"]=True; pump(0.4); print("no vermelho:", app.executor.status, "| último:", ações[-1][0])
 cena["vermelho"]=False; pump(0.5); print("volta verde:", app.executor.status)
-cena["dourado"]=True; pump(0.6); cena["medidor"]=False; cena["dourado"]=False; pump(10.0)
+cena["dourado"]=True; pump(0.6); cena["medidor"]=False; cena["dourado"]=False; pump(3.0)
 print("peixes:", app.executor.contagem, "| status:", app.executor.status)
 teclas=[a for a in ações if a[0] in ("tecla","solta_tecla")]
 print("teclas:", [(a[0],a[1]) for a in teclas])
 t_press=[a[2] for a in teclas if a[1]=="'t'" and a[0]=="tecla"]; t_rel=[a[2] for a in teclas if a[1]=="'t'" and a[0]=="solta_tecla"]
-print("segurou T:", ["%.1f s" % (b-a) for a, b in zip(t_press, t_rel)])
+print("segurou T por %.1f s" % (t_rel[0]-t_press[0]))
 app.parar(); pump(0.3); print("parado:", app.estado)
 assert app.executor.contagem == 1
 assert ("tecla","'5'") in [(a[0],a[1]) for a in teclas]
-assert len(t_press) == 3 and all(2.3 < b - a < 2.9 for a, b in zip(t_press, t_rel))
+assert 0.9 < t_rel[0]-t_press[0] < 1.4
 
 # falhas seguidas -> aviso
 P.FALHAS_SEGUIDAS_MAX = 2

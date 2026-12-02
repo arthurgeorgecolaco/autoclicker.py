@@ -98,3 +98,9 @@ duas versões lado a lado).
   (LER_ITEM = False) e coleta recomendada "Guardar a vara" (ajuste do usuário).
 - Novo ajuste "A cada 30 min, recuar um passo (S)" (ligado): segura S 0,3 s antes de lançar,
   a cada 30 min (ideia do arthur contra a queda na água).
+
+## v35 (02/12/2026) = v29 + S
+
+- Pedido do arthur: exatamente a versão da rodada de 94-96% (v29, 6739a45) e só o S a cada
+  30 min por cima. v30-v34 (leitura do item, parar com a vara, T em 3 etapas, alerta de lento)
+  ficam no histórico do git. Ajuste no PC: coleta = "Guardar a vara e pegar de novo".
