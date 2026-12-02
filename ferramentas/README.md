@@ -71,3 +71,11 @@ duas versões lado a lado).
   (`diagnostico/itens/`, últimas 60) e leitura com o OCR do próprio Windows (PowerShell, nada
   para instalar). Cada item vira "ITEM: nome xN" no diário (formato combinado com o aviso do
   Discord). Se o OCR falhar 3 vezes seguidas, desliga e avisa uma vez; a pesca não muda.
+
+## v31 (02/12/2026)
+
+- Noite 01/12 (v29, 18:49-22:44): 923 peixes (94%), 236/h. Às 22:40:24 pescava normal (sem A/D
+  nos últimos minijogos) e às 22:40:30 a tecla da vara parou de funcionar: o boneco caiu na água
+  de repente. Ficou 4 min tentando até o "25 voltas sem mordida".
+- Agora: 2 vezes seguidas "não consegui deixar a vara..." sem minijogo no meio = ALERTA + foto +
+  para (~30 s). Isso só aconteceu nas duas vezes que o boneco foi para a água.

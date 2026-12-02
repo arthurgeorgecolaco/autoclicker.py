@@ -407,6 +407,7 @@ class PescarProjectSlayers(Tarefa):
         # 3. minijogo
         jeito = self.jeito_de_puxar(ctx)
         pegou = self.minijogo(ctx, achou["centro"], cliques=(jeito == "cliques"), jeito=jeito)
+        self.vara_falhou = 0              # teve minijogo: o boneco está na beira da água
         self.resultado_do_peixe(pegou, jeito, ctx)
         if not pegou:
             # peixe escapou: o macro está funcionando (teve minijogo), então não é "falha"
@@ -598,6 +599,17 @@ class PescarProjectSlayers(Tarefa):
             ctx.registrar(f"A vara ficou {'na mão' if ficou else 'guardada'} e devia ficar {quer} "
                           f"(estava ao contrário). Apertando {slot} de novo.")
         ctx.registrar(f"Não consegui deixar a vara {quer} depois de {TENTATIVAS_VARA} apertos.")
+        # v31: nadando, o jogo não deixa pegar a vara. Nas noites de 01/12 o boneco caiu na água
+        # e isso só acontecia lá (2-3 vezes seguidas, sem minijogo no meio). Para em ~30 s
+        # e avisa (vai para o Discord), em vez de ficar 5 min clicando.
+        self.vara_falhou = getattr(self, "vara_falhou", 0) + 1
+        if self.vara_falhou >= 2:
+            ctx.registrar("ALERTA: a tecla da vara parou de funcionar. O boneco deve ter caído "
+                          "na água ou saído do lugar.")
+            self.foto_da_tela(ctx, "parou")
+            ctx.parar_com_aviso(
+                "Parei: a vara não entra na mão (2 vezes seguidas). O boneco deve ter caído na "
+                "água ou saído do lugar. Leve-o de volta para a beira da água e aperte Iniciar.")
         self.sem_conferir += 1
         if self.sem_conferir >= 2 and self.disco is not None:
             # o slot pode ter mudado de lugar (janela mexeu, barra mudou): aprende de novo
