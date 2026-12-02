@@ -171,6 +171,9 @@ VIDA_COR = (205, 25, 10), 30
 VIDA_DANO = 0.85                    # abaixo disto (da barra cheia): está levando dano -> ALERTA
 VOLTAS_DEPOIS_DO_DANO = 3           # depois do dano, tantas voltas sem mordida = morreu -> para         # na 6ª e na 30ª volta seguida sem mordida (e ao parar)
 FALHAS_SEGUIDAS_MAX = 25           # ~5 min sem nenhum peixe morder (jogo caiu? saiu da água?): para
+INTERVALO_S = 30 * 60               # a cada quanto tempo recua com S
+TEMPO_S = 0.3                       # quanto tempo segura S (um passo curto)
+LER_ITEM = False                    # v34: leitura do item desligada (noite de 02/12 ficou lenta; voltar depois)
 ETAPAS_T = 3                        # coleta com T: 3 telas...
 SEGURAR_T = 2.5                     # ...cada uma com T segurado 2,5 s
 PAUSA_ETAPA_T = 0.5                 # T solto entre uma tela e a próxima
@@ -257,6 +260,8 @@ class PescarProjectSlayers(Tarefa):
          "opcoes": [("t", "Segurar T"), ("guardar", "Guardar a vara e pegar de novo")]},
         {"id": "segundos_t", "nome": "Coletar com T", "tipo": "escolha",
          "padrao": "3x2.5", "opcoes": [("0", "Não coletar"), ("3x2.5", "3 etapas de 2,5 s")]},
+        {"id": "recuar_s", "nome": "A cada 30 min, recuar um passo (S)", "tipo": "bool",
+         "padrao": True},
         {"id": "so_no_jogo", "nome": "Só agir com o Roblox na frente", "tipo": "bool",
          "padrao": True},
     ]
@@ -289,7 +294,15 @@ class PescarProjectSlayers(Tarefa):
                 raise
             except Exception:
                 ctx.registrar("Problema ao pegar a vara (continuando):\n" + traceback.format_exc())
+        ultimo_s = time.perf_counter()
         while True:
+            # v34 (ideia do arthur): a cada 30 min dá um passinho para trás com S, longe da
+            # beira, antes de lançar. Evita que o boneco vá escorregando para a água.
+            if aj.get("recuar_s", True) and time.perf_counter() - ultimo_s >= INTERVALO_S:
+                ultimo_s = time.perf_counter()
+                ctx.status("Recuando um passo (tecla S) para não cair na água…")
+                ctx.segurar_tecla("s", TEMPO_S)
+                ctx.esperar(0.5)
             try:
                 falhas = self.uma_pesca(ctx, falhas)
             except Parado:
@@ -464,7 +477,7 @@ class PescarProjectSlayers(Tarefa):
         """Foto do aviso do item pescado ("Krathulon / x1") e leitura dele em segundo plano
         (não atrasa a pesca). Cada item vira uma linha "ITEM: nome xN" no diário, que o
         aviso do Discord soma. Só no Windows; se o OCR falhar 3 vezes seguidas, desliga."""
-        if os.name != "nt" or self.ocr_falhas >= 3:
+        if not LER_ITEM or os.name != "nt" or self.ocr_falhas >= 3:
             return
         try:
             w, h = ctx.tela()

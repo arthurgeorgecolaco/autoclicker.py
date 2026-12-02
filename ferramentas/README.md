@@ -91,3 +91,10 @@ duas versões lado a lado).
 - Noite 02/12 01:35-09:05 (v32, coleta T, outro lugar com câmera bem perto): 458 de 1400 (33%),
   61/h. Cada olhada do minijogo levava ~0,45 s (normal ~0,06 s): o macro reagia tarde.
   Resumo do minijogo ganhou "olhadas/s" e um ALERTA (no máx. a cada 30 min) abaixo de 6/s.
+
+## v34 (02/12/2026)
+
+- Volta ao jeito de pescar da rodada boa de 01/12 (18:49-22:44, 94%): leitura do item desligada
+  (LER_ITEM = False) e coleta recomendada "Guardar a vara" (ajuste do usuário).
+- Novo ajuste "A cada 30 min, recuar um passo (S)" (ligado): segura S 0,3 s antes de lançar,
+  a cada 30 min (ideia do arthur contra a queda na água).
