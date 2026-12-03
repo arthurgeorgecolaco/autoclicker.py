@@ -126,6 +126,11 @@ REPETIR_TECLA = 0.6                 # mesma tecla ainda acesa sem ✓ por esse t
 BOLINHA_DY = (54, 90)               # faixa das bolinhas abaixo do centro da tecla (em 1072p)
 BOLINHA_DX = 50                     # meia largura da faixa
 BOLINHA_PIXELS = 104                # pixels amarelos de uma bolinha (em 1072p)
+# v42: com a janela reduzida o PERSONAGEM fica na área da tecla A (roupa branca + brilhos
+# amarelos) e virava "A acesa": ~4 apertos de A por desafio, o boneco andou até sair da água
+# (03/12 14:48). Tecla de verdade = amarelo em VOLTA dela (anel + bolinhas). Fotos de 03/12:
+# teclas reais 6–12 setores de 30° com amarelo (centro da tecla pelo bloco mais cheio), personagem 1–5.
+ANEL_SETORES_MIN = 6
 LENTO_OLHADAS = 5                   # menos olhadas por segundo que isso no minijogo = lento (normal ~12)
 LENTO_SEGUIDOS = 5                  # minijogos lentos seguidos para avisar
 LENTO_AVISO_A_CADA = 30 * 60        # no máximo um aviso de lentidão a cada 30 min (s)
@@ -860,6 +865,35 @@ class PescarProjectSlayers(Tarefa):
                           f"mais de 8; foto {ms_foto:.0f} ms). {onde[0].upper() + onde[1:]}. "
                           "Os peixes vão escapar mais: feche e abra o Roblox de novo.")
 
+    def centro_tecla(self, lado, achado):
+        """Centro do quadradinho claro da tecla, olhando só perto do bloco mais cheio. O centro
+        de TODOS os pixels claros puxava para o personagem quando ele ficava ao lado da tecla A
+        (janela reduzida, 03/12) e as bolinhas eram lidas no lugar errado. Guarda em achado."""
+        bx, by = achado.get("bx"), achado.get("by")
+        centro = (achado["x"], achado["y"])
+        if bx is not None:
+            m = 30 * self.esc
+            perto = self._recorte_tela(lado, bx - m, by - m, bx + m, by + m)
+            r = visao.procurar(perto, *TECLA) if perto is not None else None
+            if r and r["x"] is not None:
+                centro = (r["x"], r["y"])
+        achado["centro"] = centro
+        return centro
+
+    @staticmethod
+    def anel_em_volta(lado, kx, ky):
+        """Em quantos dos 12 setores de 30° em volta do centro da tecla (kx, ky) há amarelo do
+        anel/bolinhas (contando só o que está longe do centro, não brilhos em cima da tecla)."""
+        if kx is None:
+            return 0
+        pts = PescarProjectSlayers._pontos(lado, ANEL_TECLA[0], ANEL_TECLA[1])
+        if not pts:
+            return 0
+        dist = [math.hypot(x - kx, y - ky) for x, y in pts]
+        meio = sorted(dist)[len(dist) // 2] * 0.5
+        return len({int(math.degrees(math.atan2(y - ky, x - kx)) // 30)
+                    for (x, y), d in zip(pts, dist) if d > meio})
+
     def bolinhas_faltando(self, foto, bx, by):
         """Quantas bolinhas amarelas (etapas que faltam) há embaixo da tecla, com (bx, by) = centro
         dos pixels claros da tecla (o centro do "bloco" fica preso numa grade e erra até 40 px).
@@ -871,7 +905,9 @@ class PescarProjectSlayers(Tarefa):
                                    bx + BOLINHA_DX * e, by + BOLINHA_DY[1] * e)
         if caixa is None:
             return None
-        return round(visao.procurar(caixa, *ANEL_TECLA)["n"] / (BOLINHA_PIXELS * e * e))
+        n = round(visao.procurar(caixa, *ANEL_TECLA)["n"] / (BOLINHA_PIXELS * e * e))
+        # v42: mais de 3 não existe (brilho do personagem na faixa, janela reduzida): não sei
+        return n if n <= 3 else None
 
     def peixe_dourado(self, foto, centro):
         """O peixe do meio está dourado? Conta os pixels dourados num quadrado em volta do
@@ -1113,7 +1149,9 @@ class PescarProjectSlayers(Tarefa):
                         anel = ctx.procurar(lado, *ANEL_TECLA, passo=2)["n"] if dens >= DENSIDADE_TECLA else 0
                         medidas[tecla] = (dens, anel)
                         if dens >= DENSIDADE_TECLA:
-                            if anel >= 60 * e2 and anel > anel_max:
+                            if (anel >= 60 * e2 and anel > anel_max
+                                    and self.anel_em_volta(lado, *self.centro_tecla(lado, achados[tecla]))
+                                    >= ANEL_SETORES_MIN):
                                 acesa, anel_max = tecla, anel
                     # v36: foto larga enquanto alguma tecla parece acesa (ou logo depois de apertar)
                     if ((acesa or agora - apertada_em < 1.5 or any(d >= DENSIDADE_TECLA for d, _ in medidas.values()))
