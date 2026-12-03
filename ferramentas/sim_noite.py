@@ -38,6 +38,7 @@ class Ctx:
     def registrar(s,t):
         if t.startswith(("ALERTA","Aprendizado")): ALERTAS.append(f"{g.t/3600:.1f}h {t}")
     def soltar_tudo(s): pass
+    def tela(s): return 1920, P.ALTURA_REF       # escala 1,0
     def aguardar_jogo(s): pass
     def tecla(s,k):
         if k=="5" and random.random()>0.05:      # 5% das vezes o jogo não registra a tecla

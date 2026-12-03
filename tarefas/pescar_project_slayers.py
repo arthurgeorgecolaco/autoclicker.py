@@ -24,9 +24,62 @@ import math
 import os
 import shutil
 import struct
+import sys
 import time
 import traceback
 import zlib
+
+if sys.platform == "win32":
+    import ctypes
+    from ctypes import wintypes
+    _u32 = ctypes.WinDLL("user32", use_last_error=True)
+    _u32.FindWindowW.restype = wintypes.HWND
+    _u32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+    _u32.GetForegroundWindow.restype = wintypes.HWND
+    _u32.GetForegroundWindow.argtypes = []
+    _u32.GetWindowTextW.restype = ctypes.c_int
+    _u32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    _u32.IsIconic.restype = wintypes.BOOL
+    _u32.IsIconic.argtypes = [wintypes.HWND]
+    _u32.GetClientRect.restype = wintypes.BOOL
+    _u32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    _u32.ClientToScreen.restype = wintypes.BOOL
+    _u32.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
+    _u32.GetCursorPos.restype = wintypes.BOOL
+    _u32.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
+
+
+def cursor_na_tela():
+    """Onde está o cursor (x, y), ou None fora do Windows."""
+    if sys.platform != "win32":
+        return None
+    p = wintypes.POINT()
+    return (p.x, p.y) if _u32.GetCursorPos(ctypes.byref(p)) else None
+
+
+def janela_do_jogo(titulo="Roblox"):
+    """v41: (x, y, largura, altura) da parte da janela do jogo onde ele desenha, em pixels da
+    tela. Com a janela reduzida (não em tela cheia) tudo é medido dentro dela. None se não
+    achar a janela (fora do Windows, minimizada): aí usa a tela inteira, como antes."""
+    if sys.platform != "win32":
+        return None
+    try:
+        hwnd = _u32.GetForegroundWindow()
+        buf = ctypes.create_unicode_buffer(256)
+        if hwnd:
+            _u32.GetWindowTextW(hwnd, buf, 256)
+        if not hwnd or titulo.lower() not in buf.value.lower():
+            hwnd = _u32.FindWindowW(None, titulo)
+        if not hwnd or _u32.IsIconic(hwnd):
+            return None
+        r, p = wintypes.RECT(), wintypes.POINT(0, 0)
+        if not _u32.GetClientRect(hwnd, ctypes.byref(r)) or not _u32.ClientToScreen(hwnd, ctypes.byref(p)):
+            return None
+        if r.right < 300 or r.bottom < 200:
+            return None
+        return p.x, p.y, r.right, r.bottom
+    except Exception:
+        return None
 
 import visao
 from tarefas import ARQUIVO_REGISTRO, Parado, Tarefa
@@ -73,6 +126,9 @@ REPETIR_TECLA = 0.6                 # mesma tecla ainda acesa sem ✓ por esse t
 BOLINHA_DY = (54, 90)               # faixa das bolinhas abaixo do centro da tecla (em 1072p)
 BOLINHA_DX = 50                     # meia largura da faixa
 BOLINHA_PIXELS = 104                # pixels amarelos de uma bolinha (em 1072p)
+LENTO_OLHADAS = 5                   # menos olhadas por segundo que isso no minijogo = lento (normal ~12)
+LENTO_SEGUIDOS = 5                  # minijogos lentos seguidos para avisar
+LENTO_AVISO_A_CADA = 30 * 60        # no máximo um aviso de lentidão a cada 30 min (s)
 DIST_TECLA = 270                    # A e D ficam a essa distância do centro do anel (em 1072p)
 # Ícone do mouse embaixo do medidor (vídeos de 30/11 e 01/12): é o JOGO dizendo o que fazer.
 # Botão esquerdo VERDE = segure; mouse todo branco (com setas vermelhas piscando) = solte.
@@ -237,10 +293,7 @@ class PescarProjectSlayers(Tarefa):
     # ------------------------------------------------------------------ passos
     def executar(self, ctx):
         aj = ctx.ajustes
-        w, h = ctx.tela()
-        self.esc = h / ALTURA_REF
-        # onde procurar o "!" e o medidor: quase a tela toda, sem as barras de baixo
-        self.area = (int(w * 0.04), int(h * 0.03), int(w * 0.96), int(h * 0.85))
+        self.medir_tela(ctx)
 
         if aj.get("coleta") == "guardar" and aj.get("slot", "0") == "0":
             ctx.parar_com_aviso(
@@ -289,6 +342,7 @@ class PescarProjectSlayers(Tarefa):
         Se o "!" não vem: guarda e pega a vara de novo (isso recolhe a linha) e lança de novo.
         Se a barra de itens não puder ser lida, usa o rodízio antigo (clique, clique, tecla)."""
         aj = ctx.ajustes
+        self.acertar_janela(ctx)
         self.conferir_vida(ctx)
         if getattr(self, "dano_em", None) is not None and self.sem_mordida >= VOLTAS_DEPOIS_DO_DANO:
             self.foto_da_tela(ctx, "parou")
@@ -434,11 +488,50 @@ class PescarProjectSlayers(Tarefa):
             ctx.status(f"Coletando (segurando T por {segundos:.0f} s)…")
             ctx.segurar_tecla("t", segundos)
 
+    def tela_jogo(self, ctx):
+        """(x0, y0, w, h): onde o jogo está na tela. Tela cheia = (0, 0, largura, altura)."""
+        j = janela_do_jogo(self.janela)
+        if j is None:
+            w, h = ctx.tela()
+            return 0, 0, w, h
+        return j
+
+    def medir_tela(self, ctx):
+        """Escala e área de busca pela janela do jogo (ela pode ter sido movida ou mudado de
+        tamanho). Em tela cheia dá exatamente o mesmo de antes."""
+        x0, y0, w, h = self.tela_jogo(ctx)
+        self.esc = h / ALTURA_REF
+        # onde procurar o "!" e o medidor: quase a tela toda, sem as barras de baixo
+        self.area = (x0 + int(w * 0.04), y0 + int(h * 0.03), x0 + int(w * 0.96), y0 + int(h * 0.85))
+
+    def acertar_janela(self, ctx):
+        """v41 (janela reduzida): mede a janela do jogo de novo. Se ela mudou de lugar ou de
+        tamanho, reaprende o slot da vara. Com a janela menor que a tela, o clique cai onde o
+        cursor está: espera o cursor ficar DENTRO da janela do jogo."""
+        antes = getattr(self, "_janela_medida", None)
+        self.medir_tela(ctx)
+        self._janela_medida = (self.esc, self.area)
+        if antes is not None and antes != self._janela_medida:
+            ctx.registrar("A janela do jogo mudou de lugar ou de tamanho: medindo de novo.")
+            self.disco, self.ref_vara = None, {}
+        x0, y0, w, h = self.tela_jogo(ctx)
+        avisou = False
+        while True:
+            c = cursor_na_tela()
+            if c is None or (x0 <= c[0] < x0 + w and y0 <= c[1] < y0 + h):
+                return
+            if not avisou:
+                avisou = True
+                ctx.registrar("O cursor está fora da janela do jogo: esperando ele voltar para dentro.")
+            ctx.status("Leve o cursor para DENTRO da janela do Roblox (o clique cai onde ele está)…")
+            ctx.esperar(0.5)
+            x0, y0, w, h = self.tela_jogo(ctx)
+
     def conferir_vida(self, ctx):
         """Olha a barra de vida. Se ela cair, avisa (ALERTA vai para o Discord) e lembra a hora."""
         try:
-            w, h = ctx.tela()
-            foto = ctx.foto_area(0, h * 0.88, w * 0.2, h * 0.98)
+            x0, y0, w, h = self.tela_jogo(ctx)
+            foto = ctx.foto_area(x0, y0 + h * 0.88, x0 + w * 0.2, y0 + h * 0.98)
             n = ctx.procurar(foto, *VIDA_COR, passo=1)["n"]
         except Exception:
             return
@@ -458,8 +551,8 @@ class PescarProjectSlayers(Tarefa):
 
     def foto_barra(self, ctx):
         """Foto da barra de itens (embaixo, no meio da tela)."""
-        w, h = ctx.tela()
-        return ctx.foto_area(w * 0.3, h * 0.86, w * 0.7, h * 0.995)
+        x0, y0, w, h = self.tela_jogo(ctx)
+        return ctx.foto_area(x0 + w * 0.3, y0 + h * 0.86, x0 + w * 0.7, y0 + h * 0.995)
 
     @staticmethod
     def mudanca(a, b, passo=2):
@@ -752,6 +845,21 @@ class PescarProjectSlayers(Tarefa):
                 return tecla
         return None
 
+    def conferir_lentidao(self, ctx, por_segundo, ms_foto):
+        """v41: na noite de 03/12 o minijogo foi ficando lento (de ~12 para ~2,7 olhadas por
+        segundo) e das 06:00 às 08:30 os peixes começaram a fugir. Avisa (vai para o Discord)
+        quando LENTO_SEGUIDOS minijogos seguidos ficam abaixo de LENTO_OLHADAS."""
+        self.lentos = getattr(self, "lentos", 0) + 1 if por_segundo < LENTO_OLHADAS else 0
+        agora = time.perf_counter()
+        if self.lentos >= LENTO_SEGUIDOS and agora - getattr(self, "avisou_lento", -1e9) > LENTO_AVISO_A_CADA:
+            self.avisou_lento = agora
+            onde = ("tirar a foto da tela está demorando: o Roblox ou o PC ficou pesado"
+                    if ms_foto >= 0.5 * 1000 / max(0.1, por_segundo) else
+                    "a análise das fotos está demorando")
+            ctx.registrar(f"ALERTA: o macro ficou lento ({por_segundo:.1f} olhadas/s, o normal é "
+                          f"mais de 8; foto {ms_foto:.0f} ms). {onde[0].upper() + onde[1:]}. "
+                          "Os peixes vão escapar mais: feche e abra o Roblox de novo.")
+
     def bolinhas_faltando(self, foto, bx, by):
         """Quantas bolinhas amarelas (etapas que faltam) há embaixo da tecla, com (bx, by) = centro
         dos pixels claros da tecla (o centro do "bloco" fica preso numa grade e erra até 40 px).
@@ -796,9 +904,9 @@ class PescarProjectSlayers(Tarefa):
         para ver o que houve (jogo caiu? personagem morreu?). Fica só com as últimas FOTOS_TELA."""
         try:
             PASTA_DIAGNOSTICO.mkdir(exist_ok=True)
-            w, h = ctx.tela()
+            x0, y0, w, h = self.tela_jogo(ctx)
             arquivo = PASTA_DIAGNOSTICO / datetime.now().strftime(f"tela_%Y%m%d_%H%M%S_{nome}.png")
-            salvar_png(arquivo, ctx.foto_area(0, 0, w, h), passo=2)
+            salvar_png(arquivo, ctx.foto_area(x0, y0, x0 + w, y0 + h), passo=2)
             ctx.registrar(f"Foto da tela salva: diagnostico\\{arquivo.name}")
             fotos = sorted(PASTA_DIAGNOSTICO.glob("tela_*.png"))
             for velha in fotos[:-FOTOS_TELA]:
@@ -953,6 +1061,7 @@ class PescarProjectSlayers(Tarefa):
         apertos = {"a": 0, "d": 0}
         icone_estado, icone_desde = None, 0.0
         olhadas = olhadas_icone = discordou = 0
+        tempo_foto, volta_antes, dt_volta = 0.0, None, 0.0   # v41: quanto tempo cada olhada leva
         certos, certo_visto_em = 0, -10.0
         vezes_vermelho, estava_vermelho = 0, False
         verde_max = 0
@@ -974,7 +1083,11 @@ class PescarProjectSlayers(Tarefa):
             while time.perf_counter() - inicio < TEMPO_MAX_MINIJOGO:
                 agora = time.perf_counter()
                 ctx.aguardar_jogo()
+                if volta_antes is not None:
+                    dt_volta = agora - volta_antes
+                volta_antes = agora
                 foto = ctx.foto_area(cx - lado_l, cy - meia_a, cx + lado_l, cy + baixo)
+                tempo_foto += time.perf_counter() - agora
                 ox, oy = foto.x, foto.y               # canto da foto na tela
                 img = foto.recorte(int(cx - meia_l - ox), int(cy - meia_a - oy),
                                    int(cx + meia_l - ox), int(cy + meia_a - oy))
@@ -1041,7 +1154,9 @@ class PescarProjectSlayers(Tarefa):
                     elif acesa and not (ultima_acesa == acesa and agora - ultima_vez_acesa < 0.3):
                         etapa_desde = agora           # acendeu agora (ou trocou de tecla)
                     anel_antes = (acesa, anel_max) if acesa else None
-                    if acesa and agora - ultimo_medidor < 0.4:
+                    # v41: com o PC lento (0,35 s por olhada, noite de 03/12) "medidor visto há
+                    # menos de 0,4 s" nunca era verdade e a tecla acesa NUNCA era apertada
+                    if acesa and agora - ultimo_medidor < max(0.4, 2.5 * dt_volta):
                         if acesa != ultima_acesa or agora - ultima_vez_acesa > 0.6:
                             ctx.registrar(f"Minijogo: {acesa.upper()} acesa")
                         ultima_acesa, ultima_vez_acesa = acesa, agora
@@ -1243,7 +1358,11 @@ class PescarProjectSlayers(Tarefa):
                           f"{'dourado' if self.viu_dourado else 'sem dourado'}, "
                           f"jeito {jeito}, A/D certos {certos}, "
                           f"ícone lido {round(100 * olhadas_icone / max(1, olhadas))}%, "
-                          f"discordou {round(100 * discordou / max(1, olhadas_icone))}%")
+                          f"discordou {round(100 * discordou / max(1, olhadas_icone))}%, "
+                          f"{olhadas / max(0.1, time.perf_counter() - inicio):.1f} olhadas/s "
+                          f"(foto {1000 * tempo_foto / max(1, olhadas):.0f} ms)")
+            self.conferir_lentidao(ctx, olhadas / max(0.1, time.perf_counter() - inicio),
+                                   1000 * tempo_foto / max(1, olhadas))
             if not self.viu_dourado:
                 self.guardar_caixa_preta(ctx)
             self.caixa, self.fotos_caixa, self.fotos_teclas = [], [], []
