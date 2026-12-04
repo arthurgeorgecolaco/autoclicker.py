@@ -26,6 +26,7 @@ import shutil
 import struct
 import sys
 import time
+from time import thread_time as _cpu_tempo   # v45 (fica certo mesmo no replay)
 import traceback
 import zlib
 
@@ -55,6 +56,44 @@ def cursor_na_tela():
         return None
     p = wintypes.POINT()
     return (p.x, p.y) if _u32.GetCursorPos(ctypes.byref(p)) else None
+
+
+def prioridade_alta():
+    """v45: a pesca perdia velocidade com as horas (03/12: 14,5 -> 5,4 olhadas/s; 04/12 de manhã
+    1 olhada/s) com a FOTO sempre rápida (6 ms): era a análise, que é só conta do Python, ficando
+    sem CPU. Com o Roblox na frente, o Windows trata o AutoClicker como programa de fundo: prioridade
+    normal e "modo de economia" (EcoQoS, núcleos lentos). Aqui: prioridade acima do normal para o
+    processo e a linha da pesca, sem economia de energia, e relógio do Windows de 1 ms (as esperas
+    de 0,02 s viravam ~0,03 s). Devolve o que conseguiu, para o diário."""
+    if sys.platform != "win32":
+        return "fora do Windows"
+    feito = []
+    try:
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.GetCurrentProcess.restype = wintypes.HANDLE
+        k32.GetCurrentThread.restype = wintypes.HANDLE
+        proc = k32.GetCurrentProcess()
+        if k32.SetPriorityClass(proc, 0x00008000):            # ABOVE_NORMAL_PRIORITY_CLASS
+            feito.append("prioridade acima do normal")
+        if k32.SetThreadPriority(k32.GetCurrentThread(), 2):  # THREAD_PRIORITY_HIGHEST (dentro do processo)
+            feito.append("linha da pesca na frente")
+
+        class _Throttle(ctypes.Structure):
+            _fields_ = [("Version", wintypes.ULONG), ("ControlMask", wintypes.ULONG),
+                        ("StateMask", wintypes.ULONG)]
+        # PROCESS_POWER_THROTTLING_EXECUTION_SPEED | IGNORE_TIMER_RESOLUTION, estado 0 = desligado
+        st = _Throttle(1, 0x1 | 0x4, 0)
+        fn = getattr(k32, "SetProcessInformation", None)
+        if fn and fn(proc, 4, ctypes.byref(st), ctypes.sizeof(st)):   # 4 = ProcessPowerThrottling
+            feito.append("sem modo de economia")
+    except Exception:
+        pass
+    try:
+        if ctypes.WinDLL("winmm").timeBeginPeriod(1) == 0:
+            feito.append("relógio de 1 ms")
+    except Exception:
+        pass
+    return ", ".join(feito) or "nada (o Windows não deixou)"
 
 
 def janela_do_jogo(titulo="Roblox"):
@@ -312,6 +351,7 @@ class PescarProjectSlayers(Tarefa):
     # ------------------------------------------------------------------ passos
     def executar(self, ctx):
         aj = ctx.ajustes
+        ctx.registrar(f"Velocidade: {prioridade_alta()}.")
         self.medir_tela(ctx)
 
         if aj.get("coleta") == "guardar" and aj.get("slot", "0") == "0":
@@ -864,7 +904,7 @@ class PescarProjectSlayers(Tarefa):
                 return tecla
         return None
 
-    def conferir_lentidao(self, ctx, por_segundo, ms_foto):
+    def conferir_lentidao(self, ctx, por_segundo, ms_foto, ms_cpu=None):
         """v41: na noite de 03/12 o minijogo foi ficando lento (de ~12 para ~2,7 olhadas por
         segundo) e das 06:00 às 08:30 os peixes começaram a fugir. Avisa (vai para o Discord)
         quando LENTO_SEGUIDOS minijogos seguidos ficam abaixo de LENTO_OLHADAS."""
@@ -872,9 +912,14 @@ class PescarProjectSlayers(Tarefa):
         agora = time.perf_counter()
         if self.lentos >= LENTO_SEGUIDOS and agora - getattr(self, "avisou_lento", -1e9) > LENTO_AVISO_A_CADA:
             self.avisou_lento = agora
-            onde = ("tirar a foto da tela está demorando: o Roblox ou o PC ficou pesado"
-                    if ms_foto >= 0.5 * 1000 / max(0.1, por_segundo) else
-                    "a análise das fotos está demorando")
+            ms_olhada = 1000 / max(0.1, por_segundo)
+            if ms_foto >= 0.5 * ms_olhada:
+                onde = "tirar a foto da tela está demorando: o Roblox ou o PC ficou pesado"
+            elif ms_cpu is not None and ms_cpu < 0.4 * ms_olhada:
+                onde = (f"o macro quase não está recebendo CPU ({ms_cpu:.0f} ms de conta em "
+                        f"{ms_olhada:.0f} ms por olhada): outro programa (Roblox?) está tomando o PC")
+            else:
+                onde = "a análise das fotos está demorando"
             ctx.registrar(f"ALERTA: o macro ficou lento ({por_segundo:.1f} olhadas/s, o normal é "
                           f"mais de 8; foto {ms_foto:.0f} ms). {onde[0].upper() + onde[1:]}. "
                           "Os peixes vão escapar mais: feche e abra o Roblox de novo.")
@@ -1119,6 +1164,7 @@ class PescarProjectSlayers(Tarefa):
         # v43: onde vai o tempo de cada olhada (a rodada de 03/12 19h-22h caiu de 14 para 5 olhadas/s
         # com a foto sempre em 6 ms: a demora é em outra parte)
         tempos = {"teclas": 0.0, "medidor": 0.0, "barra": 0.0, "espera": 0.0}
+        cpu_inicio = _cpu_tempo()    # v45: CPU de verdade gasta pela pesca (sem a espera do Windows)
         certos, certo_visto_em = 0, -10.0
         vezes_vermelho, estava_vermelho = 0, False
         verde_max = 0
@@ -1461,9 +1507,11 @@ class PescarProjectSlayers(Tarefa):
                           f"(foto {1000 * tempo_foto / max(1, olhadas):.0f} ms), "
                           f"1º aperto valeu {primeiros_valeu}/{primeiros}, ms por olhada: "
                           + " ".join(f"{k} {1000 * v / max(1, olhadas):.0f}" for k, v in tempos.items())
-                          + f" resto {1000 * (time.perf_counter() - inicio - tempo_foto - sum(tempos.values())) / max(1, olhadas):.0f}")
+                          + f" resto {1000 * (time.perf_counter() - inicio - tempo_foto - sum(tempos.values())) / max(1, olhadas):.0f}"
+                          + f", CPU {1000 * (_cpu_tempo() - cpu_inicio) / max(1, olhadas):.0f} ms por olhada")
             self.conferir_lentidao(ctx, olhadas / max(0.1, time.perf_counter() - inicio),
-                                   1000 * tempo_foto / max(1, olhadas))
+                                   1000 * tempo_foto / max(1, olhadas),
+                                   1000 * (_cpu_tempo() - cpu_inicio) / max(1, olhadas))
             if not self.viu_dourado:
                 self.guardar_caixa_preta(ctx)
             self.caixa, self.fotos_caixa, self.fotos_teclas = [], [], []
