@@ -116,7 +116,13 @@ MAX_SEM_CERTO = 3                   # apertos de A/D seguidos sem ✓: depois di
 # o anel caía 1029 → 593 e pulava para 794 = etapa nova, e o programa não apertava de novo.
 # v38: aperto logo que a tecla acende (anel ainda cheio) o jogo IGNORA: nas fotos de 02/12 o
 # 1º aperto (~0,1 s depois de acender) nunca valeu e só a repetição 0,6 s depois contava.
-ESPERA_TECLA = 0.3                  # espera a tecla ficar acesa isso antes do 1º aperto (s)
+# v43: vídeo do Astro Macro (03/12, 30 quadros/s): a tecla D ficou na tela só 2 quadros (~0,07 s)
+# e já virou ✓, duas vezes seguidas. Então o jogo ACEITA aperto logo que a tecla acende. Agora o
+# 1º aperto sai 0,1 s depois de a tecla acender e, se não vier ✓ em 0,3 s, repete (antes: 1º aperto
+# só aos 0,3 s e repetição 0,6 s depois). Pior caso igual à v42: um aperto ignorado a mais, e
+# ainda mais tentativas antes de o anel (~1,4 s) acabar. O resumo conta quantos 1ºs apertos valeram.
+ESPERA_TECLA = 0.1                  # espera a tecla ficar acesa isso antes do 1º aperto (s)
+REPETIR_RAPIDO = 0.3                # 1º aperto sem ✓ por esse tempo: repete (as outras repetições: REPETIR_TECLA)
 ANEL_PULO = 120                     # o anel cresceu pelo menos isso (e 15%) = etapa nova
 REPETIR_TECLA = 0.6                 # mesma tecla ainda acesa sem ✓ por esse tempo = o jogo não viu: aperta de novo
 # v40: as BOLINHAS embaixo da tecla contam as etapas que faltam (amarela = falta). Nas fugas de
@@ -1095,6 +1101,7 @@ class PescarProjectSlayers(Tarefa):
         bolinhas_menos = 0                 # olhadas seguidas com menos bolinhas que a referência
         etapa_desde = 0.0                  # quando a etapa do A/D de agora começou
         apertos = {"a": 0, "d": 0}
+        primeiros, primeiros_valeu, esperando_primeiro = 0, 0, None   # v43: 1º aperto de cada etapa
         icone_estado, icone_desde = None, 0.0
         olhadas = olhadas_icone = discordou = 0
         tempo_foto, volta_antes, dt_volta = 0.0, None, 0.0   # v41: quanto tempo cada olhada leva
@@ -1189,6 +1196,9 @@ class PescarProjectSlayers(Tarefa):
                         apagou_depois = True
                         sem_certo = 0
                         etapa_desde = agora
+                        if esperando_primeiro is not None:
+                            primeiros_valeu += 1
+                            esperando_primeiro = None
                     elif acesa and not (ultima_acesa == acesa and agora - ultima_vez_acesa < 0.3):
                         etapa_desde = agora           # acendeu agora (ou trocou de tecla)
                     anel_antes = (acesa, anel_max) if acesa else None
@@ -1204,8 +1214,9 @@ class PescarProjectSlayers(Tarefa):
                         # sem bolinha lida: só 1 repetição (como na v39). Com bolinha: a etapa
                         # continua igual = o jogo não viu o aperto, então pode repetir mais uma vez
                         max_repetir = 2 if faltam else 1
+                        espera_repetir = REPETIR_RAPIDO if repetiu == 0 else REPETIR_TECLA
                         if vista_antes == acesa and agora - etapa_desde >= ESPERA_TECLA and (nova or (
-                                repetiu < max_repetir and agora - apertada_em > REPETIR_TECLA)):
+                                repetiu < max_repetir and agora - apertada_em > espera_repetir)):
                             apertar = acesa
                             repetiu = 0 if nova else repetiu + 1
                         if apertar and sem_certo >= MAX_SEM_CERTO:
@@ -1216,6 +1227,11 @@ class PescarProjectSlayers(Tarefa):
                                               "(para o boneco não andar).")
                     vista_antes = acesa
                     if apertar:
+                        if repetiu == 0:
+                            primeiros += 1
+                            esperando_primeiro = apertar
+                        else:
+                            esperando_primeiro = None     # precisou repetir: o 1º não valeu
                         apertou_agora = apertar
                         ctx.apertar_tecla(apertar)
                         tecla_presa, soltar_tecla_em = apertar, agora + TEMPO_TECLA
@@ -1260,6 +1276,9 @@ class PescarProjectSlayers(Tarefa):
                 if certo:
                     certo_visto_em = agora
                     sem_certo = 0
+                    if esperando_primeiro == certo:   # ✓ no lugar da tecla apertada
+                        primeiros_valeu += 1
+                        esperando_primeiro = None
                 # vermelho só conta com algum sinal do medidor junto: um tapete/telhado vermelho
                 # atrás do medidor deixava o minijogo "vivo" até 45 s depois da fuga (01/12)
                 tem_medidor = (ponteiro is not None or verde["n"] >= 100 * e2
@@ -1398,7 +1417,8 @@ class PescarProjectSlayers(Tarefa):
                           f"ícone lido {round(100 * olhadas_icone / max(1, olhadas))}%, "
                           f"discordou {round(100 * discordou / max(1, olhadas_icone))}%, "
                           f"{olhadas / max(0.1, time.perf_counter() - inicio):.1f} olhadas/s "
-                          f"(foto {1000 * tempo_foto / max(1, olhadas):.0f} ms)")
+                          f"(foto {1000 * tempo_foto / max(1, olhadas):.0f} ms), "
+                          f"1º aperto valeu {primeiros_valeu}/{primeiros}")
             self.conferir_lentidao(ctx, olhadas / max(0.1, time.perf_counter() - inicio),
                                    1000 * tempo_foto / max(1, olhadas))
             if not self.viu_dourado:
