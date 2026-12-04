@@ -255,6 +255,7 @@ VOLTAS_DEPOIS_DO_DANO = 3           # depois do dano, tantas voltas sem mordida 
 FALHAS_SEGUIDAS_MAX = 25           # ~5 min sem nenhum peixe morder (jogo caiu? saiu da água?): para
 INTERVALO_S = 30 * 60               # a cada quanto tempo recua com S
 TEMPO_S = 0.08                      # quanto tempo segura S: só um toque (0,3 s andava demais)
+TEMPO_DESLIGAR = 60                 # v46: segundos entre a parada e o PC desligar (dá para cancelar)
 PAUSA_ENTRE_PESCAS = 1.5           # depois do T: o jogo ignora o clique enquanto coleta
 TEMPO_VARA_GUARDADA = 0.8          # vara fora da mão (além dos 0,8 s da conferência): o jogo coleta o peixe
 TEMPO_EQUIPAR = 1.0                # depois de pegar a vara de novo, antes de lançar
@@ -346,10 +347,39 @@ class PescarProjectSlayers(Tarefa):
          "padrao": True},
         {"id": "so_no_jogo", "nome": "Só agir com o Roblox na frente", "tipo": "bool",
          "padrao": True},
+        {"id": "desligar_pc", "nome": "Desligar o PC se a pesca parar sozinha", "tipo": "bool",
+         "padrao": False},
     ]
 
     # ------------------------------------------------------------------ passos
     def executar(self, ctx):
+        """v46: com "Desligar o PC se a pesca parar sozinha" ligado, quando a pesca para por conta
+        própria (Roblox desconectou, sem mordida, vara não entra, erro) o Windows desliga em
+        TEMPO_DESLIGAR s. Esc / botão Parar / limite de tempo NÃO desligam."""
+        try:
+            self._executar(ctx)
+        except Parado as e:
+            if e.motivo == "aviso":
+                self.desligar_pc(ctx, e.texto)
+            raise
+        except Exception:
+            self.desligar_pc(ctx, "deu erro no programa")
+            raise
+
+    def desligar_pc(self, ctx, motivo):
+        if not ctx.ajustes.get("desligar_pc", False) or sys.platform != "win32":
+            return
+        try:
+            import subprocess
+            subprocess.run(["shutdown", "/s", "/t", str(TEMPO_DESLIGAR), "/c",
+                            "A pesca parou. O PC vai desligar. Para cancelar: Windows+R, shutdown /a"],
+                           creationflags=0x08000000, timeout=15)   # sem janela preta
+            ctx.registrar(f"ALERTA: a pesca parou ({motivo[:200]}). O PC vai DESLIGAR em "
+                          f"{TEMPO_DESLIGAR} s. Para cancelar: aperte Windows+R, digite shutdown /a e Enter.")
+        except Exception as erro:
+            ctx.registrar(f"ALERTA: a pesca parou e não consegui desligar o PC ({erro}).")
+
+    def _executar(self, ctx):
         aj = ctx.ajustes
         ctx.registrar(f"Velocidade: {prioridade_alta()}.")
         self.medir_tela(ctx)
