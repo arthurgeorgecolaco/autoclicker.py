@@ -5,7 +5,7 @@ tempo com a vara fora da mão. Usa o uma_pesca de verdade; o minijogo é sortead
 Uso:  python3 ferramentas/sim_noite.py [semente]
 Variáveis:  IGNORA=0.3 (30% dos cliques no "!" ignorados)  NOITE=1 (depois de 4 h segurar não
             pega mais)  CEGO=1 (barra de itens ilegível)  FALSO=1 (barra sempre diz "guardada")
-            PJ='{"icone":0.88,"antigo":0.8}' (chance de pegar em cada jeito de puxar)
+            PJ='{"astro":0.88,"antigo":0.8}' (chance de pegar em cada jeito de puxar)
 """
 import sys, os, random
 from pathlib import Path
@@ -59,7 +59,7 @@ def olhar(ctx):
     return {"aviso": bite_check(), "medidor": False, "centro": (0,0)}
 t.olhar=olhar
 import json as _json
-PJ=_json.loads(os.environ.get("PJ","{}"))      # chance de pegar por jeito, ex.: {"icone":0.88,"antigo":0.8}
+PJ=_json.loads(os.environ.get("PJ","{}"))      # chance de pegar por jeito, ex.: {"astro":0.88,"antigo":0.8}
 JEITOS={}
 def minijogo(ctx,centro,cliques=False,jeito="antigo"):
     g.agua=False; avanca(random.uniform(4,10))
@@ -72,7 +72,7 @@ def minijogo(ctx,centro,cliques=False,jeito="antigo"):
     if random.random()<0.01: g.vara=False                  # raro: vara sai da mão sozinha
     return pegou
 t.minijogo=minijogo
-t._ler_aprendizado=lambda: {"icone": [], "antigo": []}; t._salvar_aprendizado=lambda: None
+t._ler_aprendizado=lambda: {"astro": [], "antigo": []}; t._salvar_aprendizado=lambda: None
 t.esc=1.0
 import os
 CEGO=os.environ.get("CEGO")=="1"     # 1 = barra de itens ilegível (comportamento antigo)
