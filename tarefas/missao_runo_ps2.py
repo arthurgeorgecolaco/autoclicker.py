@@ -76,6 +76,21 @@ class MissaoDeEntrega(Tarefa):
             return None, x0, y0
         return segundo, x0, y0
 
+    def segurar_t(self, ctx, segundos):
+        """Segura T por até `segundos` (o jogo pede para SEGURAR até a caixa encher). Solta antes
+        se a conversa abrir (o HUD some). Devolve True se a conversa abriu."""
+        fim = time.perf_counter() + segundos
+        ctx.apertar_tecla(self.tecla_interagir)
+        try:
+            while time.perf_counter() < fim:
+                ctx.esperar(min(0.3, max(0.0, fim - time.perf_counter())))
+                img, leitor, _, _ = self.olhar(ctx)
+                if not leitor.hud_visivel(img):
+                    return True
+        finally:
+            ctx.soltar_tecla(self.tecla_interagir)
+        return False
+
     # ------------------------------------------------------------------ conversa
     def escolher(self, opcoes, conversa):
         """Qual escolha clicar (índice). 2 opções = a 1ª ("The crate is loaded" / entregar)."""
@@ -112,7 +127,8 @@ class MissaoDeEntrega(Tarefa):
         seta = leitor.seta_continuar(img)
         if seta:
             ctx.status("Passando a fala…")
-            self.clicar(ctx, x0, y0, seta)
+            # o arthur passa as falas clicando em cima da caixa de texto (04/12)
+            self.clicar(ctx, x0, y0, (seta[0], int(leitor.h * 0.86)))
             ctx.esperar(0.45)
             return True
         return False
@@ -120,8 +136,8 @@ class MissaoDeEntrega(Tarefa):
     # ------------------------------------------------------------------ passos
     def executar(self, ctx):
         aj = ctx.ajustes
-        segurar = float(aj.get("segurar_t", "1.5"))
-        max_t = int(aj.get("max_t", "12"))
+        segurar = float(aj.get("segurar_t", "8"))
+        max_t = int(aj.get("max_t", "4"))
         conversa = {"menus3": 0, "entregas": 0, "caixa": aj.get("caixa", "lv60")}
         tentativas_t = 0
         parado_desde = None       # conversa aberta sem nada para clicar desde quando
@@ -140,8 +156,8 @@ class MissaoDeEntrega(Tarefa):
                         "da caixa e do NPC. Missões feitas: " + str(conversa["entregas"]))
                 tentativas_t += 1
                 ctx.status(f"Segurando T (caixa / NPC), vez {tentativas_t} de {max_t}…")
-                ctx.segurar_tecla(self.tecla_interagir, segurar)
-                ctx.esperar(0.5)
+                if not self.segurar_t(ctx, segurar):
+                    ctx.esperar(0.3)
                 continue
             tentativas_t = 0
             if self.responder_conversa(ctx, img, leitor, x0, y0, conversa):
@@ -158,7 +174,7 @@ class MissaoDeEntrega(Tarefa):
                 # pode ser o HUD escondido/diferente (barra de vida não achada): tenta o T
                 ctx.registrar("15 s sem HUD e sem conversa: tentando T mesmo assim.")
                 tentativas_t = 1
-                ctx.segurar_tecla(self.tecla_interagir, segurar)
+                self.segurar_t(ctx, segurar)
             elif agora - parado_desde > 6:
                 # tenta um clique no meio da caixa de fala (às vezes é isso que passa a fala)
                 ctx.registrar("Conversa parada há 6 s: clicando no meio da caixa de fala.")
@@ -177,7 +193,7 @@ class MissaoRuno(MissaoDeEntrega):
     sem_alvos = ("Nada para ensinar: ele lê a conversa com o Runo sozinho. "
                  "Fique parado entre o Runo e a caixa (Fish Crate).")
     recomendado = {
-        "segurar_t": ("1.5", "No vídeo cada aperto de T carrega um peixe em ~1 s."),
+        "segurar_t": ("8", "Segura T até a caixa encher (solta sozinho quando o Runo começa a falar)."),
         "caixa": ("lv60", "A caixa grande (Lv 60) é a do vídeo."),
         "so_no_jogo": (True, "Não aperta nada se outra janela estiver na frente."),
     }
@@ -192,10 +208,10 @@ class MissaoRuno(MissaoDeEntrega):
     parametros = [
         {"id": "caixa", "nome": "Qual missão aceitar", "tipo": "escolha", "padrao": "lv60",
          "opcoes": [("lv60", "The Good Catch (Lv 60)"), ("lv45", "Ill fill your crates (Lv 45)")]},
-        {"id": "segurar_t", "nome": "Segurar T por", "tipo": "escolha", "padrao": "1.5",
-         "opcoes": [(v, f"{v.replace('.', ',')} s") for v in ("0.5", "1", "1.5", "2", "3")]},
+        {"id": "segurar_t", "nome": "Segurar T por até", "tipo": "escolha", "padrao": "8",
+         "opcoes": [(v, f"{v} s") for v in ("3", "5", "8", "10", "15")]},
         {"id": "max_t", "nome": "Parar se a conversa não abrir em", "tipo": "escolha",
-         "padrao": "12", "opcoes": [(str(n), f"{n} apertos de T") for n in (6, 9, 12, 20)]},
+         "padrao": "4", "opcoes": [(str(n), f"{n} vezes segurando T") for n in (2, 3, 4, 6, 9)]},
         {"id": "so_no_jogo", "nome": "Só agir com o Roblox na frente", "tipo": "bool",
          "padrao": True},
     ]

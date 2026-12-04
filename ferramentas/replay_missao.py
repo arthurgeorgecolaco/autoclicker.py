@@ -4,7 +4,7 @@ serve para ver SE e QUANDO o programa reage a cada coisa da tela (✓, escolhas,
 
 Uso:  python3 ferramentas/replay_missao.py <pasta_dos_quadros> [tarefa] [ultimo_quadro]
   tarefa: missao_runo_ps2 (padrão) ou missao_akio_ps2 (só a conversa; use INICIO=19)
-  AJ='{"segurar_t":"1.5"}' muda os ajustes.
+  AJ='{"segurar_t":"8"}' muda os ajustes.
 """
 import glob
 import json
@@ -77,6 +77,8 @@ class Ctx(tf.Contexto):
     def ev(s, txt): eventos.append(f"{quadro()}:{txt}")
     def clicar_em(s, x, y, botao="left"): s.ev(f"CLIQUE({x},{y})"); s.esperar(0.1)
     def tecla(s, n): s.ev("tecla " + n)
+    def apertar_tecla(s, n): s.ev("aperta " + n.upper())
+    def soltar_tecla(s, n): s.ev("solta " + n.upper())
     def segurar_tecla(s, n, seg): s.ev(f"T{seg:g}s" if n == "t" else f"segura {n} {seg:g}s"); s.esperar(seg)
     def registrar(s, t): s.ev("LOG " + t.splitlines()[0])
     def status(s, t, diario=True): pass
@@ -93,7 +95,7 @@ for nome in ("missao_runo_ps2", "missao_akio_ps2"):
 c = Ctx()
 try:
     if qual == "missao_akio_ps2":   # o vídeo não anda: testa só a conversa com o Akio
-        mod.falar_com_npc(c, {"menus3": 0, "entregas": 0, "caixa": None}, 1.5, 4)
+        mod.falar_com_npc(c, {"menus3": 0, "entregas": 0, "caixa": None}, 8, 4)
         c.ev("CONVERSA TERMINOU")
     else:
         mod.executar(c)

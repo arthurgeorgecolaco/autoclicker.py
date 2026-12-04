@@ -82,8 +82,8 @@ class MissaoAkio(MissaoDeEntrega):
     sem_alvos = ("Nada para ensinar na tela. Na primeira vez ele pede para você andar do Akio "
                  "até a carroça (só W A S D) e apertar T ao chegar: esse é o caminho gravado.")
     recomendado = {
-        "cargas": ("4", "No vídeo foram ~3 apertos de T para guardar os 3 tipos de peixe."),
-        "segurar_t": ("1.5", "Cada aperto de T guarda um tipo de peixe em ~1 s."),
+        "cargas": ("2", "Segura T até guardar tudo; a 2ª vez é só por garantia."),
+        "segurar_t": ("8", "O jogo pede para segurar T até a carroça encher."),
         "so_no_jogo": (True, "Não aperta nada se outra janela estiver na frente."),
     }
     dicas = [
@@ -96,10 +96,10 @@ class MissaoAkio(MissaoDeEntrega):
     ]
     parametros = [
         {"id": "gravar", "nome": "Gravar o caminho de novo", "tipo": "bool", "padrao": False},
-        {"id": "cargas", "nome": "Na carroça, segurar T", "tipo": "escolha", "padrao": "4",
-         "opcoes": [(str(n), f"{n} vezes") for n in (2, 3, 4, 5, 6, 8)]},
-        {"id": "segurar_t", "nome": "Segurar T por", "tipo": "escolha", "padrao": "1.5",
-         "opcoes": [(v, f"{v.replace('.', ',')} s") for v in ("0.5", "1", "1.5", "2", "3")]},
+        {"id": "cargas", "nome": "Na carroça, segurar T", "tipo": "escolha", "padrao": "2",
+         "opcoes": [(str(n), f"{n} vezes") for n in (1, 2, 3, 4)]},
+        {"id": "segurar_t", "nome": "Segurar T por até", "tipo": "escolha", "padrao": "8",
+         "opcoes": [(v, f"{v} s") for v in ("3", "5", "8", "10", "15")]},
         {"id": "max_t", "nome": "Parar se o Akio não responder em", "tipo": "escolha",
          "padrao": "4", "opcoes": [(str(n), f"{n} apertos de T") for n in (2, 3, 4, 6)]},
         {"id": "so_no_jogo", "nome": "Só agir com o Roblox na frente", "tipo": "bool",
@@ -173,8 +173,8 @@ class MissaoAkio(MissaoDeEntrega):
     # ------------------------------------------------------------------ passos
     def executar(self, ctx):
         aj = ctx.ajustes
-        segurar = float(aj.get("segurar_t", "1.5"))
-        cargas = int(aj.get("cargas", "4"))
+        segurar = float(aj.get("segurar_t", "8"))
+        cargas = int(aj.get("cargas", "2"))
         max_t = int(aj.get("max_t", "4"))
         eventos, duracao = (None, 0.0) if aj.get("gravar") else ler_caminho(self.id)
         if not eventos:
@@ -192,7 +192,7 @@ class MissaoAkio(MissaoDeEntrega):
             for n in range(cargas):
                 ctx.status(f"Guardando os peixes na carroça (T, {n + 1} de {cargas})…")
                 ctx.segurar_tecla(self.tecla_interagir, segurar)
-                ctx.esperar(0.4)
+                ctx.esperar(0.5)
             self.andar(ctx, volta, duracao, "Voltando para o Akio…")
             antes = conversa["entregas"]
             self.falar_com_npc(ctx, conversa, segurar, max_t)
@@ -206,11 +206,9 @@ class MissaoAkio(MissaoDeEntrega):
         """Segura T até a conversa abrir, responde tudo e volta quando o HUD reaparece."""
         for tentativa in range(1, max_t + 1):
             ctx.status(f"Chamando o Akio (T, vez {tentativa} de {max_t})…")
-            ctx.segurar_tecla(self.tecla_interagir, segurar)
-            ctx.esperar(0.6)
-            img, leitor, x0, y0 = self.olhar(ctx)
-            if not leitor.hud_visivel(img):
+            if self.segurar_t(ctx, segurar):
                 break
+            ctx.esperar(0.5)
         else:
             ctx.parar_com_aviso(
                 f"Segurei T {max_t} vezes e o Akio não respondeu: o personagem não voltou "
