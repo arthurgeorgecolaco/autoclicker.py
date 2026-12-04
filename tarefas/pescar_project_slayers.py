@@ -1105,6 +1105,9 @@ class PescarProjectSlayers(Tarefa):
         icone_estado, icone_desde = None, 0.0
         olhadas = olhadas_icone = discordou = 0
         tempo_foto, volta_antes, dt_volta = 0.0, None, 0.0   # v41: quanto tempo cada olhada leva
+        # v43: onde vai o tempo de cada olhada (a rodada de 03/12 19h-22h caiu de 14 para 5 olhadas/s
+        # com a foto sempre em 6 ms: a demora é em outra parte)
+        tempos = {"teclas": 0.0, "medidor": 0.0, "barra": 0.0, "espera": 0.0}
         certos, certo_visto_em = 0, -10.0
         vezes_vermelho, estava_vermelho = 0, False
         verde_max = 0
@@ -1141,6 +1144,7 @@ class PescarProjectSlayers(Tarefa):
                 if tecla_presa and agora >= soltar_tecla_em:
                     ctx.soltar_tecla(tecla_presa)
                     tecla_presa = None
+                t_parte = time.perf_counter()
                 if agora >= proxima_tecla and not tecla_presa and not self.viu_dourado:
                     # (peixe dourado = pegou: o minijogo acabou e A/D agora ANDA com o boneco)
                     y1, y2 = int(cy + 60 * e - oy), int(cy + 220 * e - oy)
@@ -1239,6 +1243,8 @@ class PescarProjectSlayers(Tarefa):
                         apertada, apertada_em, apagou_depois = apertar, agora, False
                         sem_certo += 1
                         proxima_tecla = agora + INTERVALO_TECLA
+                tempos["teclas"] += time.perf_counter() - t_parte
+                t_parte = time.perf_counter()
                 verm = ctx.procurar(img, *VERMELHO_VIVO, passo=2)
                 verde = ctx.procurar(img, *VERDE, passo=2)
                 escuro = ctx.procurar(img, *VERDE_ESCURO, passo=2)
@@ -1302,6 +1308,8 @@ class PescarProjectSlayers(Tarefa):
 
                 # a barra de itens some no minijogo e volta quando ele acaba. Se o slot da vara
                 # voltou a ficar igual ao "vara na mão", acabou (nenhuma cor da água engana isso)
+                tempos["medidor"] += time.perf_counter() - t_parte
+                t_parte = time.perf_counter()
                 if self.ref_vara and agora - inicio > 1.0 and agora >= proxima_barra:
                     proxima_barra = agora + 0.3
                     com, _ = self.distancias_vara(ctx)
@@ -1313,6 +1321,7 @@ class PescarProjectSlayers(Tarefa):
                             ctx.registrar("Minijogo: a barra de itens voltou, acabou.")
                             return self.viu_dourado
 
+                tempos["barra"] += time.perf_counter() - t_parte
                 # fim: medidor sumiu, ou ponteiro parado (peixe dourado)
                 if not na_tela:
                     sumiu_desde = sumiu_desde or agora
@@ -1404,7 +1413,9 @@ class PescarProjectSlayers(Tarefa):
                 else:
                     ctx.apertar()
                     ctx.status("Minijogo: verde, segurando…", diario=False)
+                t_parte = time.perf_counter()
                 ctx.esperar(0.02)
+                tempos["espera"] += time.perf_counter() - t_parte
             return False
         finally:
             if tecla_presa:
@@ -1418,7 +1429,9 @@ class PescarProjectSlayers(Tarefa):
                           f"discordou {round(100 * discordou / max(1, olhadas_icone))}%, "
                           f"{olhadas / max(0.1, time.perf_counter() - inicio):.1f} olhadas/s "
                           f"(foto {1000 * tempo_foto / max(1, olhadas):.0f} ms), "
-                          f"1º aperto valeu {primeiros_valeu}/{primeiros}")
+                          f"1º aperto valeu {primeiros_valeu}/{primeiros}, ms por olhada: "
+                          + " ".join(f"{k} {1000 * v / max(1, olhadas):.0f}" for k, v in tempos.items())
+                          + f" resto {1000 * (time.perf_counter() - inicio - tempo_foto - sum(tempos.values())) / max(1, olhadas):.0f}")
             self.conferir_lentidao(ctx, olhadas / max(0.1, time.perf_counter() - inicio),
                                    1000 * tempo_foto / max(1, olhadas))
             if not self.viu_dourado:
