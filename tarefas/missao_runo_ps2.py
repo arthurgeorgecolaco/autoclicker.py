@@ -37,6 +37,33 @@ CAMINHO_ACEITAR = {
 }
 
 
+def clicar_roblox(ctx, x, y):
+    """Clique que o Roblox aceita nos botões da conversa (corrigido 05/12, vídeo do arthur).
+
+    Antes o mouse era TELEPORTADO para o botão e clicava na hora: o Roblox não percebia o
+    mouse em cima (o botão nem ficava branco) e ignorava o clique, então a conversa travava
+    no menu. Agora: leva o mouse para perto, ANDA uns pixels até o botão (movimento de
+    verdade), espera o botão acender e clica segurando um pouquinho. O mouse fica lá."""
+    from tarefas import _botao
+    ex = ctx.ex
+    x, y = int(x), int(y)
+    if ex.ponto_sobre_app((x, y)):
+        ctx.parar_com_aviso("O botão do jogo fica embaixo do AutoClicker. Mova o app para o lado.")
+    ctx.aguardar_jogo()
+    m = ex.mouse
+    m.position = (x - 8, y - 4)
+    ctx.esperar(0.05)
+    for _ in range(4):
+        m.move(2, 1)
+        ctx.esperar(0.025)
+    ctx.esperar(0.12)
+    b = _botao("left")
+    m.press(b)
+    ctx.esperar(0.07)
+    m.release(b)
+    ctx.esperar(0.05)
+
+
 class MissaoDeEntrega(Tarefa):
     """Base das missões de entregar peixe: lê a conversa e responde sozinha."""
 
@@ -60,7 +87,7 @@ class MissaoDeEntrega(Tarefa):
         return img, Leitor(img.w, img.h), x0, y0
 
     def clicar(self, ctx, x0, y0, ponto):
-        ctx.clicar_em(x0 + ponto[0], y0 + ponto[1])
+        clicar_roblox(ctx, x0 + ponto[0], y0 + ponto[1])
 
     def confirma(self, ctx, funcao, primeiro):
         """Olha de novo um instante depois: só age se a mesma coisa continua lá (o jogo faz as
@@ -95,8 +122,13 @@ class MissaoDeEntrega(Tarefa):
     def escolher(self, opcoes, conversa):
         """Qual escolha clicar (índice). 2 opções = a 1ª ("The crate is loaded" / entregar)."""
         if len(opcoes) == 2:
+            conversa["ultimo"] = "menu2"
             return 0
         caminho = CAMINHO_ACEITAR.get(conversa.get("caixa"), [1])
+        if conversa.get("ultimo") == "menu3" and conversa["menus3"] > 0:
+            # o mesmo menu continua na tela (o clique anterior não pegou): repete a escolha
+            conversa["menus3"] -= 1
+        conversa["ultimo"] = "menu3"
         k = conversa["menus3"]
         conversa["menus3"] += 1
         return caminho[k] if k < len(caminho) else 1
@@ -107,6 +139,7 @@ class MissaoDeEntrega(Tarefa):
         if ok:
             ok, x0, y0 = self.confirma(ctx, lambda l, i: l.botao_ok(i), ok)
             if ok:
+                conversa["ultimo"] = "ok"
                 ctx.status("Aceitando a missão de novo (✓)…")
                 ctx.registrar("Conversa: clicou no ✓ (aceitar de novo).")
                 self.clicar(ctx, x0, y0, ok)
@@ -126,6 +159,7 @@ class MissaoDeEntrega(Tarefa):
                 return True
         seta = leitor.seta_continuar(img)
         if seta:
+            conversa["ultimo"] = "fala"
             ctx.status("Passando a fala…")
             # o arthur passa as falas clicando em cima da caixa de texto (04/12)
             self.clicar(ctx, x0, y0, (seta[0], int(leitor.h * 0.86)))

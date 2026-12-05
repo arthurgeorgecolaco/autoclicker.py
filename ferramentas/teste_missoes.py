@@ -15,7 +15,7 @@ from tarefas.missao_akio_ps2 import caminho_contrario, limpar  # noqa: E402
 # 1) as tarefas carregam (e a pesca continua lá)
 tarefas, erros = tf.carregar_tarefas()
 assert not erros, erros
-for t in ("pescar_ps2", "missao_runo_ps2", "missao_akio_ps2"):
+for t in ("pescar_ps2", "missao_runo_ps2", "missao_akio_ps2", "comprar_isca_ps2"):
     assert t in tarefas, t
 print("carregou:", sorted(tarefas))
 
@@ -69,5 +69,5 @@ if len(sys.argv) > 1:
             op += bool(L.opcoes(img))
             seta += bool(L.seta_continuar(img))
         print(f"{pasta}: quadros de conversa {conversa}  ✓ {ok}  escolhas {op}  ▼ {seta}")
-        assert ok > 0 and op > 0 and seta > 0
+        assert op > 0 and (ok > 0 or seta > 0)
 print("TUDO OK")

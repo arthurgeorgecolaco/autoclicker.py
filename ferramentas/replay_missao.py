@@ -3,7 +3,7 @@ O tempo é falso (anda com as esperas do programa). O vídeo não responde aos c
 serve para ver SE e QUANDO o programa reage a cada coisa da tela (✓, escolhas, ▼, HUD).
 
 Uso:  python3 ferramentas/replay_missao.py <pasta_dos_quadros> [tarefa] [ultimo_quadro]
-  tarefa: missao_runo_ps2 (padrão) ou missao_akio_ps2 (só a conversa; use INICIO=19)
+  tarefa: missao_runo_ps2 (padrão), comprar_isca_ps2 ou missao_akio_ps2 (só a conversa; use INICIO=19)
   AJ='{"segurar_t":"8"}' muda os ajustes.
 """
 import glob
@@ -57,6 +57,7 @@ def capturar(x1, y1, x2, y2):
 visao.capturar = capturar
 visao.tamanho_tela = lambda: (frame(1).w, frame(1).h)
 tf.time = fake
+tf._botao = lambda nome: nome
 eventos = []
 
 
@@ -64,10 +65,22 @@ class Parou(BaseException):
     pass
 
 
+class Mouse:
+    """Mouse falso: guarda a posição e registra os cliques (com movimento de verdade ou não)."""
+    def __init__(m): m.position, m.andou = (0, 0), False
+    def move(m, dx, dy): m.position = (m.position[0] + dx, m.position[1] + dy); m.andou = True
+    def press(m, b): pass
+    def release(m, b):
+        eventos.append(f"{quadro()}:CLIQUE{m.position}" + ("" if m.andou else " SEM MOVER"))
+        m.andou = False
+        rel[0] += 0.1
+
+
 class Ctx(tf.Contexto):
     def __init__(s):
+        s.ex = types.SimpleNamespace(mouse=Mouse(), ponto_sobre_app=lambda p=None: False)
         s.ajustes = json.loads(os.environ.get("AJ", "{}"))
-        s.alvos = {}
+        s.alvos = {"isca_max": {"ponto": [1239, 663]}}
         s._botoes_presos = set()
         s._teclas_presas = set()
         s.cont = 0
@@ -88,7 +101,7 @@ class Ctx(tf.Contexto):
 
 tarefas, erros = tf.carregar_tarefas()
 mod = tarefas[qual]
-for nome in ("missao_runo_ps2", "missao_akio_ps2"):
+for nome in ("missao_runo_ps2", "missao_akio_ps2", "comprar_isca_ps2"):
     m = sys.modules.get("tarefas." + nome)
     if m is not None:
         m.time = fake
