@@ -37,6 +37,43 @@ CAMINHO_ACEITAR = {
 }
 
 
+def forma_do_cursor():
+    """Qual desenho o cursor tem agora (número do Windows). Quando o mouse para em cima de um
+    botão do Roblox, o cursor vira a MÃOZINHA (dedo), e esse número muda. None fora do Windows."""
+    import sys
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class CURSORINFO(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.DWORD), ("flags", wintypes.DWORD),
+                        ("hCursor", wintypes.HANDLE), ("ptScreenPos", wintypes.POINT)]
+        ci = CURSORINFO()
+        ci.cbSize = ctypes.sizeof(CURSORINFO)
+        if not ctypes.windll.user32.GetCursorInfo(ctypes.byref(ci)):
+            return None
+        return int(ci.hCursor or 0)
+    except Exception:
+        return None
+
+
+def esperar_dedo(ctx, antes, tempo=0.8):
+    """Espera o cursor mudar de desenho (aparecer o dedo). True = mudou, False = não mudou,
+    None = não dá para saber (fora do Windows)."""
+    if antes is None:
+        return None
+    fim = time.perf_counter() + tempo
+    while time.perf_counter() < fim:
+        agora = forma_do_cursor()
+        if agora is not None and agora != antes:
+            return True
+        balancar(ctx)
+        ctx.esperar(0.05)
+    return False
+
+
 def _cursor():
     try:
         from tarefas.pescar_project_slayers import cursor_na_tela
@@ -128,7 +165,11 @@ class MissaoDeEntrega(Tarefa):
             if ctx.ex.ponto_sobre_app((x, y)):
                 ctx.parar_com_aviso("A conversa fica embaixo do AutoClicker. Mova o app para o lado.")
             ctx.aguardar_jogo()
+            levar_mouse(ctx, x - 160, y)    # do lado da escolha (fora dela)
+            ctx.esperar(0.05)
+            antes = forma_do_cursor()
             levar_mouse(ctx, x, y)
+            dedo = esperar_dedo(ctx, antes, 0.5)
             branca = None
             for _ in range(8):                  # até ~1,3 s esperando acender
                 ctx.esperar(0.12)
@@ -146,7 +187,12 @@ class MissaoDeEntrega(Tarefa):
                 return False
             acesa = min(range(len(opcoes)), key=lambda i: abs(opcoes[i][1] - branca))
             if acesa == k:
+                if dedo is False:
+                    balancar(ctx)
+                    dedo = esperar_dedo(ctx, antes, 0.4)
                 clique_seco(ctx)
+                if dedo is not None:
+                    ctx.registrar(f"Escolha {k + 1}: dedo {'apareceu' if dedo else 'NÃO apareceu'}.")
                 return True
             ctx.registrar(f"Acendeu a escolha {acesa + 1} em vez da {k + 1}: ajustando o mouse.")
             mira_y += (k - acesa) * passo
@@ -156,21 +202,28 @@ class MissaoDeEntrega(Tarefa):
         return False
 
     def clicar_ok(self, ctx, x0, y0, ok):
-        """Clica no ✓ e confere que ele sumiu (senão tenta de novo um pouco deslocado)."""
-        for desvio in (0, -5, 5, 0):
+        """Clica no ✓ como o arthur sugeriu (05/12): passa o mouse por cima, espera aparecer o
+        DEDO e só então clica. Confere que o ✓ sumiu (senão tenta de novo um pouco deslocado)."""
+        for desvio in (0, -4, 4, 0, 0):
             x, y = x0 + ok[0], y0 + ok[1] + desvio
             ctx.aguardar_jogo()
-            levar_mouse(ctx, x, y)
-            ctx.esperar(0.2)
-            balancar(ctx)
+            levar_mouse(ctx, x, y - 45)          # em cima do texto "again?" (sem botão)
             ctx.esperar(0.1)
+            antes = forma_do_cursor()
+            levar_mouse(ctx, x, y)
+            dedo = esperar_dedo(ctx, antes)
+            ctx.esperar(0.08)
             clique_seco(ctx)
             for _ in range(6):
                 ctx.esperar(0.15)
                 img, leitor, _, _ = self.olhar(ctx)
                 if not leitor.botao_ok(img):
+                    if dedo is not None:
+                        ctx.registrar(f"✓: dedo {'apareceu' if dedo else 'NÃO apareceu'} antes do clique.")
                     return True
-        ctx.registrar(f"O ✓ não sumiu depois de 4 cliques (mouse em {_cursor()}).")
+            if dedo is not None:
+                ctx.registrar(f"✓ continua na tela (dedo {'apareceu' if dedo else 'não apareceu'}).")
+        ctx.registrar(f"O ✓ não sumiu depois de 5 cliques (mouse em {_cursor()}).")
         self.foto_problema(ctx, "ok_nao_pegou")
         return False
 
@@ -205,18 +258,27 @@ class MissaoDeEntrega(Tarefa):
         return segundo, x0, y0
 
     def segurar_t(self, ctx, segundos):
-        """Segura T por até `segundos` (o jogo pede para SEGURAR até a caixa encher). Solta antes
-        se a conversa abrir (o HUD some). Devolve True se a conversa abriu."""
+        """Segura T por até `segundos` para encher a caixa, mas SOLTA e aperta de novo a cada
+        ~2,5 s. Vídeo do arthur (05/12): com a caixa cheia o aviso do T passa para o Runo, e o
+        jogo só abre a conversa depois que o T é solto e apertado de novo (antes ficava
+        segurando até o fim dos 8 s). Para assim que a conversa abre (o HUD some).
+        Devolve True se a conversa abriu."""
         fim = time.perf_counter() + segundos
-        ctx.apertar_tecla(self.tecla_interagir)
-        try:
-            while time.perf_counter() < fim:
-                ctx.esperar(min(0.3, max(0.0, fim - time.perf_counter())))
-                img, leitor, _, _ = self.olhar(ctx)
-                if not leitor.hud_visivel(img):
-                    return True
-        finally:
-            ctx.soltar_tecla(self.tecla_interagir)
+        while time.perf_counter() < fim:
+            pedaco = time.perf_counter() + min(2.5, fim - time.perf_counter())
+            ctx.apertar_tecla(self.tecla_interagir)
+            try:
+                while time.perf_counter() < pedaco:
+                    ctx.esperar(min(0.25, max(0.0, pedaco - time.perf_counter())))
+                    img, leitor, _, _ = self.olhar(ctx)
+                    if not leitor.hud_visivel(img):
+                        return True
+            finally:
+                ctx.soltar_tecla(self.tecla_interagir)
+            ctx.esperar(0.12)
+            img, leitor, _, _ = self.olhar(ctx)
+            if not leitor.hud_visivel(img):
+                return True
         return False
 
     # ------------------------------------------------------------------ conversa
