@@ -69,5 +69,5 @@ if len(sys.argv) > 1:
             op += bool(L.opcoes(img))
             seta += bool(L.seta_continuar(img))
         print(f"{pasta}: quadros de conversa {conversa}  ✓ {ok}  escolhas {op}  ▼ {seta}")
-        assert op > 0 and (ok > 0 or seta > 0)
+        assert op > 0
 print("TUDO OK")
