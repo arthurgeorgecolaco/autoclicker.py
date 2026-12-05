@@ -1602,7 +1602,7 @@ class App:
     # ---- aba Tarefas
     def _montar_tarefas(self, pagina):
         s = self._secao(pagina, "Tarefa")
-        self.lista_tarefas = self._lista(s, 2)
+        self.lista_tarefas = self._lista(s, 5)   # 05/12: cabem 5 tarefas sem rolar
         self.lista_tarefas.pack(fill="x", pady=(px(4), 0))
         self.lista_tarefas.bind("<<ListboxSelect>>", lambda e: self._escolheu_tarefa())
         self.lbl_desc_tarefa = self._rotulo(s, "", cor="suave", tamanho=9)
