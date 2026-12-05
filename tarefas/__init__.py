@@ -10,6 +10,7 @@ Veja o passo a passo em LEIA-ME.md.
 import importlib
 import json
 import pkgutil
+import os
 import time
 from pathlib import Path
 
@@ -133,6 +134,12 @@ class Contexto:
         self._botoes_presos = set()
         self._teclas_presas = set()
         self._ultimo_status = None
+        try:
+            # v45: guarda o diário da vez anterior (o da noite de 03/12 se perdeu ao recomeçar)
+            if ARQUIVO_REGISTRO.exists() and ARQUIVO_REGISTRO.stat().st_size > 2000:
+                os.replace(ARQUIVO_REGISTRO, ARQUIVO_REGISTRO.with_name("registro_anterior.txt"))
+        except OSError:
+            pass
         try:
             ARQUIVO_REGISTRO.write_text(
                 f"{time.strftime('%d/%m/%Y %H:%M:%S')}  Início: {tarefa.nome} ({tarefa.jogo})  "

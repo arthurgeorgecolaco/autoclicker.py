@@ -26,6 +26,7 @@ import shutil
 import struct
 import sys
 import time
+from time import thread_time as _cpu_tempo   # v45 (fica certo mesmo no replay)
 import traceback
 import zlib
 
@@ -55,6 +56,44 @@ def cursor_na_tela():
         return None
     p = wintypes.POINT()
     return (p.x, p.y) if _u32.GetCursorPos(ctypes.byref(p)) else None
+
+
+def prioridade_alta():
+    """v45: a pesca perdia velocidade com as horas (03/12: 14,5 -> 5,4 olhadas/s; 04/12 de manhã
+    1 olhada/s) com a FOTO sempre rápida (6 ms): era a análise, que é só conta do Python, ficando
+    sem CPU. Com o Roblox na frente, o Windows trata o AutoClicker como programa de fundo: prioridade
+    normal e "modo de economia" (EcoQoS, núcleos lentos). Aqui: prioridade acima do normal para o
+    processo e a linha da pesca, sem economia de energia, e relógio do Windows de 1 ms (as esperas
+    de 0,02 s viravam ~0,03 s). Devolve o que conseguiu, para o diário."""
+    if sys.platform != "win32":
+        return "fora do Windows"
+    feito = []
+    try:
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.GetCurrentProcess.restype = wintypes.HANDLE
+        k32.GetCurrentThread.restype = wintypes.HANDLE
+        proc = k32.GetCurrentProcess()
+        if k32.SetPriorityClass(proc, 0x00008000):            # ABOVE_NORMAL_PRIORITY_CLASS
+            feito.append("prioridade acima do normal")
+        if k32.SetThreadPriority(k32.GetCurrentThread(), 2):  # THREAD_PRIORITY_HIGHEST (dentro do processo)
+            feito.append("linha da pesca na frente")
+
+        class _Throttle(ctypes.Structure):
+            _fields_ = [("Version", wintypes.ULONG), ("ControlMask", wintypes.ULONG),
+                        ("StateMask", wintypes.ULONG)]
+        # PROCESS_POWER_THROTTLING_EXECUTION_SPEED | IGNORE_TIMER_RESOLUTION, estado 0 = desligado
+        st = _Throttle(1, 0x1 | 0x4, 0)
+        fn = getattr(k32, "SetProcessInformation", None)
+        if fn and fn(proc, 4, ctypes.byref(st), ctypes.sizeof(st)):   # 4 = ProcessPowerThrottling
+            feito.append("sem modo de economia")
+    except Exception:
+        pass
+    try:
+        if ctypes.WinDLL("winmm").timeBeginPeriod(1) == 0:
+            feito.append("relógio de 1 ms")
+    except Exception:
+        pass
+    return ", ".join(feito) or "nada (o Windows não deixou)"
 
 
 def janela_do_jogo(titulo="Roblox"):
@@ -116,7 +155,21 @@ MAX_SEM_CERTO = 3                   # apertos de A/D seguidos sem ✓: depois di
 # o anel caía 1029 → 593 e pulava para 794 = etapa nova, e o programa não apertava de novo.
 # v38: aperto logo que a tecla acende (anel ainda cheio) o jogo IGNORA: nas fotos de 02/12 o
 # 1º aperto (~0,1 s depois de acender) nunca valeu e só a repetição 0,6 s depois contava.
-ESPERA_TECLA = 0.3                  # espera a tecla ficar acesa isso antes do 1º aperto (s)
+# v43: vídeo do Astro Macro (03/12, 30 quadros/s): a tecla D ficou na tela só 2 quadros (~0,07 s)
+# e já virou ✓, duas vezes seguidas. Então o jogo ACEITA aperto logo que a tecla acende. Agora o
+# 1º aperto sai 0,1 s depois de a tecla acender e, se não vier ✓ em 0,3 s, repete (antes: 1º aperto
+# só aos 0,3 s e repetição 0,6 s depois). Pior caso igual à v42: um aperto ignorado a mais, e
+# ainda mais tentativas antes de o anel (~1,4 s) acabar. O resumo conta quantos 1ºs apertos valeram.
+# v44: o "jeito Astro" (vídeo do Astro Macro, 03/12, medido quadro a quadro): o ícone do mouse
+# embaixo do medidor mostra o botão APERTADO (não é ordem do jogo) e as setas << >> mostram para
+# onde o ponteiro anda. O Astro segura/solta em blocos de 0,3-0,6 s: solta quando o ponteiro passa
+# de ~+5..+20° (média ~+11°) e volta a segurar em ~-14..-23° (média ~-19°); entre os dois mantém.
+# No puxão do peixe (⌄ azul, peixe cinza) o ponteiro cai até o azul e ele segue SEGURANDO.
+ASTRO_SOLTA = 12                    # graus: ponteiro (previsto) passou disso = solta (melhor ajuste ao vídeo)
+ASTRO_SEGURA = -14                  # graus: caiu abaixo disso = segura de novo
+ASTRO_MARGEM = 10                   # zona verde estreita: limites ficam a isso das pontas dela
+ESPERA_TECLA = 0.1                  # espera a tecla ficar acesa isso antes do 1º aperto (s)
+REPETIR_RAPIDO = 0.3                # 1º aperto sem ✓ por esse tempo: repete (as outras repetições: REPETIR_TECLA)
 ANEL_PULO = 120                     # o anel cresceu pelo menos isso (e 15%) = etapa nova
 REPETIR_TECLA = 0.6                 # mesma tecla ainda acesa sem ✓ por esse tempo = o jogo não viu: aperta de novo
 # v40: as BOLINHAS embaixo da tecla contam as etapas que faltam (amarela = falta). Nas fugas de
@@ -202,6 +255,7 @@ VOLTAS_DEPOIS_DO_DANO = 3           # depois do dano, tantas voltas sem mordida 
 FALHAS_SEGUIDAS_MAX = 25           # ~5 min sem nenhum peixe morder (jogo caiu? saiu da água?): para
 INTERVALO_S = 30 * 60               # a cada quanto tempo recua com S
 TEMPO_S = 0.08                      # quanto tempo segura S: só um toque (0,3 s andava demais)
+TEMPO_DESLIGAR = 60                 # v46: segundos entre a parada e o PC desligar (dá para cancelar)
 PAUSA_ENTRE_PESCAS = 1.5           # depois do T: o jogo ignora o clique enquanto coleta
 TEMPO_VARA_GUARDADA = 0.8          # vara fora da mão (além dos 0,8 s da conferência): o jogo coleta o peixe
 TEMPO_EQUIPAR = 1.0                # depois de pegar a vara de novo, antes de lançar
@@ -252,8 +306,8 @@ class PescarProjectSlayers(Tarefa):
                  "Deixe o Roblox em tela cheia e a água limpa à frente.")
 
     recomendado = {
-        "puxar": ("segurar", "Segue o ícone do mouse do jogo e aprende sozinho o melhor jeito.",
-                  "Automático (ícone do jogo)"),
+        "puxar": ("segurar", "Puxa como o Astro Macro (meio do verde) e aprende sozinho o melhor jeito.",
+                  "Automático (jeito Astro)"),
         "lancar": ("clique", "O jogo lança com um clique."),
         "espera_max": ("8", "No dia 30/11 todos os 801 peixes morderam em até 3 s."),
         "coleta": ("guardar", "Coleta sozinho e o programa confere na barra.", "Guardar a vara"),
@@ -280,7 +334,7 @@ class PescarProjectSlayers(Tarefa):
         {"id": "slot", "nome": "Equipar a vara (tecla)", "tipo": "escolha", "padrao": "0",
          "opcoes": [("0", "Já está")] + [(str(n), str(n)) for n in range(1, 10)]},
         {"id": "puxar", "nome": "No verde", "tipo": "escolha", "padrao": "segurar",
-         "opcoes": [("segurar", "Automático (segue o ícone do jogo)"), ("cliques", "Clicar rápido")]},
+         "opcoes": [("segurar", "Automático (jeito Astro + jeito antigo)"), ("cliques", "Clicar rápido")]},
         {"id": "lancar", "nome": "Lançar a vara", "tipo": "escolha", "padrao": "clique",
          "opcoes": [("clique", "Clique"), ("segurar", "Segurar 1 s")]},
         {"id": "espera_max", "nome": "Espera máxima pelo \"!\"", "tipo": "escolha",
@@ -293,11 +347,41 @@ class PescarProjectSlayers(Tarefa):
          "padrao": True},
         {"id": "so_no_jogo", "nome": "Só agir com o Roblox na frente", "tipo": "bool",
          "padrao": True},
+        {"id": "desligar_pc", "nome": "Desligar o PC se a pesca parar sozinha", "tipo": "bool",
+         "padrao": False},
     ]
 
     # ------------------------------------------------------------------ passos
     def executar(self, ctx):
+        """v46: com "Desligar o PC se a pesca parar sozinha" ligado, quando a pesca para por conta
+        própria (Roblox desconectou, sem mordida, vara não entra, erro) o Windows desliga em
+        TEMPO_DESLIGAR s. Esc / botão Parar / limite de tempo NÃO desligam."""
+        try:
+            self._executar(ctx)
+        except Parado as e:
+            if e.motivo == "aviso":
+                self.desligar_pc(ctx, e.texto)
+            raise
+        except Exception:
+            self.desligar_pc(ctx, "deu erro no programa")
+            raise
+
+    def desligar_pc(self, ctx, motivo):
+        if not ctx.ajustes.get("desligar_pc", False) or sys.platform != "win32":
+            return
+        try:
+            import subprocess
+            subprocess.run(["shutdown", "/s", "/t", str(TEMPO_DESLIGAR), "/c",
+                            "A pesca parou. O PC vai desligar. Para cancelar: Windows+R, shutdown /a"],
+                           creationflags=0x08000000, timeout=15)   # sem janela preta
+            ctx.registrar(f"ALERTA: a pesca parou ({motivo[:200]}). O PC vai DESLIGAR em "
+                          f"{TEMPO_DESLIGAR} s. Para cancelar: aperte Windows+R, digite shutdown /a e Enter.")
+        except Exception as erro:
+            ctx.registrar(f"ALERTA: a pesca parou e não consegui desligar o PC ({erro}).")
+
+    def _executar(self, ctx):
         aj = ctx.ajustes
+        ctx.registrar(f"Velocidade: {prioridade_alta()}.")
         self.medir_tela(ctx)
 
         if aj.get("coleta") == "guardar" and aj.get("slot", "0") == "0":
@@ -850,7 +934,7 @@ class PescarProjectSlayers(Tarefa):
                 return tecla
         return None
 
-    def conferir_lentidao(self, ctx, por_segundo, ms_foto):
+    def conferir_lentidao(self, ctx, por_segundo, ms_foto, ms_cpu=None):
         """v41: na noite de 03/12 o minijogo foi ficando lento (de ~12 para ~2,7 olhadas por
         segundo) e das 06:00 às 08:30 os peixes começaram a fugir. Avisa (vai para o Discord)
         quando LENTO_SEGUIDOS minijogos seguidos ficam abaixo de LENTO_OLHADAS."""
@@ -858,9 +942,14 @@ class PescarProjectSlayers(Tarefa):
         agora = time.perf_counter()
         if self.lentos >= LENTO_SEGUIDOS and agora - getattr(self, "avisou_lento", -1e9) > LENTO_AVISO_A_CADA:
             self.avisou_lento = agora
-            onde = ("tirar a foto da tela está demorando: o Roblox ou o PC ficou pesado"
-                    if ms_foto >= 0.5 * 1000 / max(0.1, por_segundo) else
-                    "a análise das fotos está demorando")
+            ms_olhada = 1000 / max(0.1, por_segundo)
+            if ms_foto >= 0.5 * ms_olhada:
+                onde = "tirar a foto da tela está demorando: o Roblox ou o PC ficou pesado"
+            elif ms_cpu is not None and ms_cpu < 0.4 * ms_olhada:
+                onde = (f"o macro quase não está recebendo CPU ({ms_cpu:.0f} ms de conta em "
+                        f"{ms_olhada:.0f} ms por olhada): outro programa (Roblox?) está tomando o PC")
+            else:
+                onde = "a análise das fotos está demorando"
             ctx.registrar(f"ALERTA: o macro ficou lento ({por_segundo:.1f} olhadas/s, o normal é "
                           f"mais de 8; foto {ms_foto:.0f} ms). {onde[0].upper() + onde[1:]}. "
                           "Os peixes vão escapar mais: feche e abra o Roblox de novo.")
@@ -980,12 +1069,12 @@ class PescarProjectSlayers(Tarefa):
             ctx.registrar(f"Não consegui salvar o diagnóstico da fuga: {erro}")
 
     # ------------------------------------------------------------ aprendizado
-    NOMES_JEITO = {"icone": "seguindo o ícone do jogo", "antigo": "jeito antigo (setas e zonas)",
+    NOMES_JEITO = {"astro": "jeito Astro (meio do verde)", "antigo": "jeito antigo (setas e zonas)",
                    "cliques": "clicar rápido"}
 
     def jeito_de_puxar(self, ctx):
         """Escolhe como puxar neste peixe. Com "Clicar rápido" nos ajustes, é sempre clicar.
-        No automático testa os dois jeitos (seguir o ícone do mouse do jogo e o jeito antigo),
+        No automático testa os dois jeitos (jeito Astro, v44, e o jeito antigo),
         guarda quantos peixes cada um pegou e usa o que pega mais, testando o outro de vez
         em quando. Se FUGAS_PARA_TROCAR peixes escapam seguidos, troca na hora; se os dois
         jeitos de segurar falharem, clica rápido por CLIQUES_POR_PEIXES peixes."""
@@ -995,15 +1084,15 @@ class PescarProjectSlayers(Tarefa):
             self.aprendido = self._ler_aprendizado()
             self.peixes_aprendendo = 0
             self.fugas_seguidas = 0
-            self.jeito_atual = "icone"
+            self.jeito_atual = "astro"
         r = self.aprendido
-        outro = {"icone": "antigo", "antigo": "icone"}
+        outro = {"astro": "antigo", "antigo": "astro"}
         if self.fugas_seguidas >= FUGAS_PARA_TROCAR:
             falharam = getattr(self, "jeitos_que_falharam", set())
             if self.jeito_atual == "cliques":
-                novo = "icone"                      # nem clicando deu: volta a escolher
-            elif "icone" not in falharam:
-                novo = "icone"
+                novo = "astro"                      # nem clicando deu: volta a escolher
+            elif "astro" not in falharam:
+                novo = "astro"
             elif "antigo" not in falharam:
                 novo = "antigo"
             else:
@@ -1022,13 +1111,13 @@ class PescarProjectSlayers(Tarefa):
             self.cliques_restantes -= 1
             return "cliques"
         self.peixes_aprendendo += 1
-        poucos = [j for j in ("icone", "antigo") if len(r[j]) < APRENDER_MINIMO]
+        poucos = [j for j in ("astro", "antigo") if len(r[j]) < APRENDER_MINIMO]
         if poucos:
             # começo: alterna, começando pelo que tem menos resultados
-            jeito = min(poucos, key=lambda j: (len(r[j]), j != "icone"))
+            jeito = min(poucos, key=lambda j: (len(r[j]), j != "astro"))
         else:
             taxa = {j: (sum(r[j]) + 1) / (len(r[j]) + 2) for j in r}
-            melhor = max(taxa, key=lambda j: (taxa[j], j == "icone"))
+            melhor = max(taxa, key=lambda j: (taxa[j], j == "astro"))
             jeito = outro[melhor] if self.peixes_aprendendo % APRENDER_EXPLORAR == 0 else melhor
         self.jeito_atual = jeito
         return jeito
@@ -1036,19 +1125,19 @@ class PescarProjectSlayers(Tarefa):
     def resultado_do_peixe(self, pegou, jeito=None, ctx=None):
         if pegou:
             self.fugas_seguidas, self.jeitos_que_falharam = 0, set()
-            if jeito in ("icone", "antigo"):
+            if jeito in ("astro", "antigo"):
                 self.vezes_cliques = 0          # segurar voltou a funcionar
         else:
             self.fugas_seguidas = getattr(self, "fugas_seguidas", 0) + 1
             self.jeitos_que_falharam = getattr(self, "jeitos_que_falharam", set()) | {jeito}
         r = getattr(self, "aprendido", None)
-        if r is None or jeito not in ("icone", "antigo"):
+        if r is None or jeito not in ("astro", "antigo"):
             return
         r[jeito] = (r[jeito] + [1 if pegou else 0])[-APRENDER_JANELA:]
         self._salvar_aprendizado()
         if ctx is not None and self.peixes_aprendendo % 20 == 0:
             partes = [f"{self.NOMES_JEITO[j]} {round(100 * sum(r[j]) / len(r[j]))}% "
-                      f"(últimos {len(r[j])})" for j in ("icone", "antigo") if r[j]]
+                      f"(últimos {len(r[j])})" for j in ("astro", "antigo") if r[j]]
             ctx.registrar("Aprendizado: " + ", ".join(partes) + ".")
 
     @staticmethod
@@ -1060,9 +1149,9 @@ class PescarProjectSlayers(Tarefa):
         try:
             dados = json.loads(self._arquivo_aprendizado().read_text(encoding="utf-8"))
             return {j: [1 if v else 0 for v in dados.get(j, [])][-APRENDER_JANELA:]
-                    for j in ("icone", "antigo")}
+                    for j in ("astro", "antigo")}
         except Exception:
-            return {"icone": [], "antigo": []}
+            return {"astro": [], "antigo": []}
 
     def _salvar_aprendizado(self):
         try:
@@ -1073,7 +1162,9 @@ class PescarProjectSlayers(Tarefa):
 
     def minijogo(self, ctx, centro, cliques=False, jeito="antigo"):
         """Segura ou solta o botão conforme o jeito escolhido e aperta A/D quando o jogo pede.
-        jeito "icone": faz o que o ícone do mouse embaixo do medidor manda (se der para ler).
+        jeito "astro" (v44): como o Astro Macro no vídeo de 03/12: solta quando o ponteiro passa um
+        pouco da direita do topo e volta a segurar quando cai um pouco à esquerda; no meio fica como
+        estava (e segura direto no puxão do peixe). Sem ponteiro lido, faz o jeito antigo.
         jeito "antigo": solta com as setas vermelhas / zona vermelha, segura no resto.
         Devolve True quando o peixe foi pego."""
         e, e2 = self.esc, self.esc * self.esc
@@ -1095,9 +1186,15 @@ class PescarProjectSlayers(Tarefa):
         bolinhas_menos = 0                 # olhadas seguidas com menos bolinhas que a referência
         etapa_desde = 0.0                  # quando a etapa do A/D de agora começou
         apertos = {"a": 0, "d": 0}
+        primeiros, primeiros_valeu, esperando_primeiro = 0, 0, None   # v43: 1º aperto de cada etapa
         icone_estado, icone_desde = None, 0.0
+        astro_segura = True                # v44: estado do jeito Astro (começa segurando, como ele)
         olhadas = olhadas_icone = discordou = 0
         tempo_foto, volta_antes, dt_volta = 0.0, None, 0.0   # v41: quanto tempo cada olhada leva
+        # v43: onde vai o tempo de cada olhada (a rodada de 03/12 19h-22h caiu de 14 para 5 olhadas/s
+        # com a foto sempre em 6 ms: a demora é em outra parte)
+        tempos = {"teclas": 0.0, "medidor": 0.0, "barra": 0.0, "espera": 0.0}
+        cpu_inicio = _cpu_tempo()    # v45: CPU de verdade gasta pela pesca (sem a espera do Windows)
         certos, certo_visto_em = 0, -10.0
         vezes_vermelho, estava_vermelho = 0, False
         verde_max = 0
@@ -1134,6 +1231,7 @@ class PescarProjectSlayers(Tarefa):
                 if tecla_presa and agora >= soltar_tecla_em:
                     ctx.soltar_tecla(tecla_presa)
                     tecla_presa = None
+                t_parte = time.perf_counter()
                 if agora >= proxima_tecla and not tecla_presa and not self.viu_dourado:
                     # (peixe dourado = pegou: o minijogo acabou e A/D agora ANDA com o boneco)
                     y1, y2 = int(cy + 60 * e - oy), int(cy + 220 * e - oy)
@@ -1189,6 +1287,9 @@ class PescarProjectSlayers(Tarefa):
                         apagou_depois = True
                         sem_certo = 0
                         etapa_desde = agora
+                        if esperando_primeiro is not None:
+                            primeiros_valeu += 1
+                            esperando_primeiro = None
                     elif acesa and not (ultima_acesa == acesa and agora - ultima_vez_acesa < 0.3):
                         etapa_desde = agora           # acendeu agora (ou trocou de tecla)
                     anel_antes = (acesa, anel_max) if acesa else None
@@ -1204,8 +1305,12 @@ class PescarProjectSlayers(Tarefa):
                         # sem bolinha lida: só 1 repetição (como na v39). Com bolinha: a etapa
                         # continua igual = o jogo não viu o aperto, então pode repetir mais uma vez
                         max_repetir = 2 if faltam else 1
-                        if vista_antes == acesa and agora - etapa_desde >= ESPERA_TECLA and (nova or (
-                                repetiu < max_repetir and agora - apertada_em > REPETIR_TECLA)):
+                        espera_repetir = REPETIR_RAPIDO if repetiu == 0 else REPETIR_TECLA
+                        # v44: com o PC lento (olhada de 0,1 s ou mais) não espera a 2ª olhada:
+                        # a tecla já passou pelo filtro do amarelo em volta (v42)
+                        if ((vista_antes == acesa or dt_volta >= 0.1) and agora - etapa_desde >= ESPERA_TECLA
+                                and (nova or (
+                                repetiu < max_repetir and agora - apertada_em > espera_repetir))):
                             apertar = acesa
                             repetiu = 0 if nova else repetiu + 1
                         if apertar and sem_certo >= MAX_SEM_CERTO:
@@ -1216,6 +1321,11 @@ class PescarProjectSlayers(Tarefa):
                                               "(para o boneco não andar).")
                     vista_antes = acesa
                     if apertar:
+                        if repetiu == 0:
+                            primeiros += 1
+                            esperando_primeiro = apertar
+                        else:
+                            esperando_primeiro = None     # precisou repetir: o 1º não valeu
                         apertou_agora = apertar
                         ctx.apertar_tecla(apertar)
                         tecla_presa, soltar_tecla_em = apertar, agora + TEMPO_TECLA
@@ -1223,6 +1333,8 @@ class PescarProjectSlayers(Tarefa):
                         apertada, apertada_em, apagou_depois = apertar, agora, False
                         sem_certo += 1
                         proxima_tecla = agora + INTERVALO_TECLA
+                tempos["teclas"] += time.perf_counter() - t_parte
+                t_parte = time.perf_counter()
                 verm = ctx.procurar(img, *VERMELHO_VIVO, passo=2)
                 verde = ctx.procurar(img, *VERDE, passo=2)
                 escuro = ctx.procurar(img, *VERDE_ESCURO, passo=2)
@@ -1260,6 +1372,9 @@ class PescarProjectSlayers(Tarefa):
                 if certo:
                     certo_visto_em = agora
                     sem_certo = 0
+                    if esperando_primeiro == certo:   # ✓ no lugar da tecla apertada
+                        primeiros_valeu += 1
+                        esperando_primeiro = None
                 # vermelho só conta com algum sinal do medidor junto: um tapete/telhado vermelho
                 # atrás do medidor deixava o minijogo "vivo" até 45 s depois da fuga (01/12)
                 tem_medidor = (ponteiro is not None or verde["n"] >= 100 * e2
@@ -1283,6 +1398,8 @@ class PescarProjectSlayers(Tarefa):
 
                 # a barra de itens some no minijogo e volta quando ele acaba. Se o slot da vara
                 # voltou a ficar igual ao "vara na mão", acabou (nenhuma cor da água engana isso)
+                tempos["medidor"] += time.perf_counter() - t_parte
+                t_parte = time.perf_counter()
                 if self.ref_vara and agora - inicio > 1.0 and agora >= proxima_barra:
                     proxima_barra = agora + 0.3
                     com, _ = self.distancias_vara(ctx)
@@ -1294,6 +1411,7 @@ class PescarProjectSlayers(Tarefa):
                             ctx.registrar("Minijogo: a barra de itens voltou, acabou.")
                             return self.viu_dourado
 
+                tempos["barra"] += time.perf_counter() - t_parte
                 # fim: medidor sumiu, ou ponteiro parado (peixe dourado)
                 if not na_tela:
                     sumiu_desde = sumiu_desde or agora
@@ -1331,8 +1449,25 @@ class PescarProjectSlayers(Tarefa):
                 if ponteiro is None or agora - t_antes >= 0.04:
                     ponteiro_antes, t_antes = ponteiro, agora
                 segurando_antigo = azul or (not cliques and agora - ultimo_vermelho >= SEGURANCA_VERMELHO)
-                pelo_icone = jeito == "icone" and icone_ok and not cliques and not azul
-                segurando = (icone == "segurar") if pelo_icone else segurando_antigo
+                pelo_icone = False                 # v44: o ícone mostra o próprio botão; não manda nada
+                pelo_astro = jeito == "astro" and ponteiro is not None and not cliques
+                if pelo_astro:
+                    # onde o ponteiro estará na próxima olhada (com o PC lento a olhada demora)
+                    previsto = ponteiro + vel * 0.5 * min(dt_volta, 0.15)
+                    solta_em, segura_em = ASTRO_SOLTA, ASTRO_SEGURA
+                    if zona:
+                        solta_em = min(solta_em, zona[1] - ASTRO_MARGEM)
+                        segura_em = max(segura_em, zona[0] + ASTRO_MARGEM)
+                        if segura_em > solta_em - 8:          # zona muito estreita: meio dela
+                            meio = (zona[0] + zona[1]) / 2
+                            solta_em, segura_em = meio + 4, meio - 4
+                    if previsto >= solta_em:
+                        astro_segura = False
+                    elif previsto <= segura_em:
+                        astro_segura = True
+                    segurando = astro_segura
+                else:
+                    segurando = segurando_antigo
                 if icone_ok and (icone == "segurar") != segurando_antigo:
                     discordou += 1
                 self.caixa.append((round(agora - inicio, 2), verde["n"], verm["n"], escuro["n"],
@@ -1360,14 +1495,13 @@ class PescarProjectSlayers(Tarefa):
                 if vermelho and not estava_vermelho:
                     vezes_vermelho += 1
                 estava_vermelho = vermelho
-                if pelo_icone:
-                    # o jogo mostra o que fazer: botão verde = segura, mouse branco = solta
+                if pelo_astro:
                     if segurando:
                         ctx.apertar()
-                        ctx.status("Minijogo: o jogo pede para segurar…", diario=False)
+                        ctx.status("Minijogo: jeito Astro, segurando…", diario=False)
                     else:
                         ctx.soltar()
-                        ctx.status("Minijogo: o jogo pede para soltar…", diario=False)
+                        ctx.status("Minijogo: jeito Astro, soltando…", diario=False)
                 elif azul:
                     # fase AZUL: a linha está frouxa e o peixe foge se o ponteiro cair até o fim
                     # da esquerda (vídeo de 01/12). Segura sempre, até no modo de cliques.
@@ -1385,7 +1519,9 @@ class PescarProjectSlayers(Tarefa):
                 else:
                     ctx.apertar()
                     ctx.status("Minijogo: verde, segurando…", diario=False)
+                t_parte = time.perf_counter()
                 ctx.esperar(0.02)
+                tempos["espera"] += time.perf_counter() - t_parte
             return False
         finally:
             if tecla_presa:
@@ -1398,9 +1534,14 @@ class PescarProjectSlayers(Tarefa):
                           f"ícone lido {round(100 * olhadas_icone / max(1, olhadas))}%, "
                           f"discordou {round(100 * discordou / max(1, olhadas_icone))}%, "
                           f"{olhadas / max(0.1, time.perf_counter() - inicio):.1f} olhadas/s "
-                          f"(foto {1000 * tempo_foto / max(1, olhadas):.0f} ms)")
+                          f"(foto {1000 * tempo_foto / max(1, olhadas):.0f} ms), "
+                          f"1º aperto valeu {primeiros_valeu}/{primeiros}, ms por olhada: "
+                          + " ".join(f"{k} {1000 * v / max(1, olhadas):.0f}" for k, v in tempos.items())
+                          + f" resto {1000 * (time.perf_counter() - inicio - tempo_foto - sum(tempos.values())) / max(1, olhadas):.0f}"
+                          + f", CPU {1000 * (_cpu_tempo() - cpu_inicio) / max(1, olhadas):.0f} ms por olhada")
             self.conferir_lentidao(ctx, olhadas / max(0.1, time.perf_counter() - inicio),
-                                   1000 * tempo_foto / max(1, olhadas))
+                                   1000 * tempo_foto / max(1, olhadas),
+                                   1000 * (_cpu_tempo() - cpu_inicio) / max(1, olhadas))
             if not self.viu_dourado:
                 self.guardar_caixa_preta(ctx)
             self.caixa, self.fotos_caixa, self.fotos_teclas = [], [], []

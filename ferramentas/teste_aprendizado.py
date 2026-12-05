@@ -12,21 +12,21 @@ c=C(); t=novo()
 seq=[]
 for i in range(2*P.APRENDER_MINIMO):
     j=t.jeito_de_puxar(c); seq.append(j); t.resultado_do_peixe(True, j, c)
-assert seq[:4]==['icone','antigo','icone','antigo'], seq
-assert seq.count('icone')==P.APRENDER_MINIMO and seq.count('antigo')==P.APRENDER_MINIMO, seq
+assert seq[:4]==['astro','antigo','astro','antigo'], seq
+assert seq.count('astro')==P.APRENDER_MINIMO and seq.count('antigo')==P.APRENDER_MINIMO, seq
 # 2) ícone pega 90%, antigo 50%: deve usar quase sempre o ícone, explorando o antigo 1 a cada 8
-random.seed(3); usados={'icone':0,'antigo':0}
+random.seed(3); usados={'astro':0,'antigo':0}
 for i in range(400):
     j=t.jeito_de_puxar(c); usados[j]+=1
-    t.resultado_do_peixe(random.random()<(0.9 if j=='icone' else 0.5), j, c)
-print('usados', usados); assert usados['icone']>300 and 30<usados['antigo']<90, usados
+    t.resultado_do_peixe(random.random()<(0.9 if j=='astro' else 0.5), j, c)
+print('usados', usados); assert usados['astro']>300 and 30<usados['antigo']<90, usados
 # 3) arquivo salvo e lido de novo num programa novo
 d=json.loads((tmp/'diagnostico'/P.ARQUIVO_APRENDIZADO).read_text())
-assert len(d['icone'])==P.APRENDER_JANELA and set(d)=={'icone','antigo'}, d
-t2=novo(); j=t2.jeito_de_puxar(c); assert j=='icone', j
+assert len(d['astro'])==P.APRENDER_JANELA and set(d)=={'astro','antigo'}, d
+t2=novo(); j=t2.jeito_de_puxar(c); assert j=="astro", j
 assert t2.aprendido==t.aprendido
 # 4) fugas seguidas: troca ícone -> antigo -> cliques e cliques fica por CLIQUES_POR_PEIXES
-t3=novo(); t3.aprendido={'icone':[1]*20,'antigo':[1]*20}; t3.peixes_aprendendo=1; t3.fugas_seguidas=0; t3.jeito_atual='icone'
+t3=novo(); t3.aprendido={'astro':[1]*20,'antigo':[1]*20}; t3.peixes_aprendendo=1; t3.fugas_seguidas=0; t3.jeito_atual='astro'
 seq=[]
 for i in range(60):
     j=t3.jeito_de_puxar(c); seq.append(j)
@@ -40,5 +40,5 @@ alertas=[l for l in c.log if l.startswith('ALERTA')]; print(len(alertas), alerta
 c2=C(); c2.ajustes={'puxar':'cliques'}; assert novo().jeito_de_puxar(c2)=='cliques'
 # 6) arquivo estragado não trava
 (tmp/'diagnostico'/P.ARQUIVO_APRENDIZADO).write_text('{lixo')
-assert novo()._ler_aprendizado()=={'icone':[],'antigo':[]}
+assert novo()._ler_aprendizado()=={'astro':[],'antigo':[]}
 print('OK APRENDIZADO')

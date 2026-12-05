@@ -3,7 +3,7 @@ O tempo é falso (avança com as esperas do programa), então dá o mesmo result
 
 Uso:  python3 ferramentas/replay.py <pasta_dos_quadros> [formato] [ultimo_quadro]
   formato: como os arquivos se chamam, ex. {:04d} para 0001.png (padrão)
-Variáveis:  AJ='{"coleta":"t",...}' ajustes da tarefa;  JEITO=icone|antigo|cliques força o
+Variáveis:  AJ='{"coleta":"t",...}' ajustes da tarefa;  JEITO=astro|antigo|cliques força o
             jeito de puxar;  APP=pasta  roda outra cópia do programa (padrão: este repositório)
 Mostra cada evento (SEGURA/solta, teclas, cliques, LOG do diário) e quantos peixes pegou.
 """
