@@ -139,6 +139,67 @@ class Leitor:
             return [(xc, int(topo + alt / 2 + k * passo)) for k in range(qtd)]
         return []
 
+    def larguras(self, img, opcoes):
+        """Largura do TEXTO de cada escolha (px da tela de referência). Cada texto tem um
+        tamanho, então isso diz QUAL menu está aberto, sem ler as letras. Mede o texto branco
+        (o chão escuro atrás pode ter a mesma cor da pílula, o texto branco não). Na escolha
+        acesa (pílula branca, texto escuro) mede a pílula branca e desconta a borda."""
+        e = self.e
+        cx = self._x(290)
+        # só perto das escolhas: mais à esquerda fica o texto da fala, que também é branco
+        x1, x2 = max(0, int(cx - 125 * e)), min(self.w - 1, int(cx + 125 * e))
+        saida = []
+        for _, y in opcoes:
+            ys = range(max(0, int(y - 7 * e)), min(self.h, int(y + 7 * e) + 1), max(1, int(e)))
+            # pílula acesa? (linha do meio quase toda branca em volta do centro)
+            meio = [img.pixel(x, int(y - 7 * e)) for x in range(int(cx - 20 * e), int(cx + 20 * e))]
+            if sum(1 for c in meio if min(c) >= 205) >= len(meio) * 0.8:
+                yy = int(y - 7 * e)
+                l = r = cx
+                while l > x1 and min(img.pixel(l - 1, yy)) >= 190:
+                    l -= 1
+                while r < x2 and min(img.pixel(r + 1, yy)) >= 190:
+                    r += 1
+                run = round((r - l) / e)
+                # a pílula tem largura MÍNIMA (~125-135 px): texto curto = pílula mínima
+                saida.append(80 if run <= 136 else run - 30)   # pílula = texto + ~30 px
+                continue
+            esq, dir_ = None, None
+            for x in range(x1, x2):
+                for yy in ys:
+                    if min(img.pixel(x, yy)) >= 200:
+                        esq = x
+                        break
+                if esq is not None:
+                    break
+            for x in range(x2, x1, -1):
+                for yy in ys:
+                    if min(img.pixel(x, yy)) >= 200:
+                        dir_ = x
+                        break
+                if dir_ is not None:
+                    break
+            saida.append(round((dir_ - esq) / e) if esq is not None else 0)
+        return saida
+
+    def qual_menu(self, img, opcoes):
+        """Qual menu de 3 escolhas do Runo está aberto, pela largura do texto da 1ª escolha
+        (medido nos vídeos de 04 e 05/12, px da tela de referência):
+             "A better rod"            ~80  -> menu "A" (A better rod / The crate / Close)
+             "Anything bigger?"        ~115 -> menu "B" (... / Ill fill your crates(Lv 45) / Close)
+             "And bigger than that?"   ~148 -> menu "C" (... / Ill land the good catch(Lv 60) / Close)
+        None = não deu para ter certeza (olhe de novo)."""
+        if len(opcoes) != 3:
+            return None
+        w1 = self.larguras(img, opcoes[:1])[0]
+        if 55 <= w1 <= 97:
+            return "A"
+        if 102 <= w1 <= 132:
+            return "B"
+        if 137 <= w1 <= 175:
+            return "C"
+        return None
+
     def pilula_branca(self, img):
         """y do centro da escolha que está BRANCA (o mouse está em cima dela), ou None.
         O arthur (05/12): "quando a fala fica branca ela consegue ser clicada"."""

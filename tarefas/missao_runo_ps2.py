@@ -116,19 +116,15 @@ class MissaoDeEntrega(Tarefa):
     def clicar(self, ctx, x0, y0, ponto):
         clicar_roblox(ctx, x0 + ponto[0], y0 + ponto[1])
 
-    def clicar_escolha(self, ctx, x0, y0, opcoes, k):
-        """Clica na escolha k SÓ quando ela fica branca (mouse em cima), como o arthur faz.
-        Se outra escolha acende, o mouse está deslocado: corrige e guarda a correção (dy)."""
-        alvo_x, alvo_y = opcoes[k]
+    def clicar_escolha(self, ctx, x0, y0, opcoes, k, menu=None):
+        """Clica na escolha k SÓ quando ELA está branca (mouse em cima), como o arthur faz.
+        Foto de 05/12: com a mira na 2ª escolha, acendeu a 1ª. Então: olha QUAL escolha
+        acendeu (a mais perto da parte branca) e anda o mouse a diferença até a certa."""
+        alvo_x, _ = opcoes[k]
         passo = (opcoes[1][1] - opcoes[0][1]) if len(opcoes) > 1 else 34
-        aprendeu = False
-        for tentativa in range(4):
-            dy = getattr(self, "dy", 0)
-            if tentativa == 2:
-                dy += passo // 3          # nada acendeu: tenta um pouco abaixo / acima
-            elif tentativa == 3:
-                dy -= passo // 3
-            x, y = x0 + alvo_x, y0 + alvo_y + dy
+        mira_y = opcoes[k][1]
+        for tentativa in range(6):
+            x, y = x0 + alvo_x, y0 + mira_y
             if ctx.ex.ponto_sobre_app((x, y)):
                 ctx.parar_com_aviso("A conversa fica embaixo do AutoClicker. Mova o app para o lado.")
             ctx.aguardar_jogo()
@@ -142,31 +138,27 @@ class MissaoDeEntrega(Tarefa):
                     break
                 balancar(ctx)
             if branca is None:
+                mira_y += (passo // 4) * (1 if tentativa % 2 == 0 else -2)  # varre um pouco
                 continue
-            if abs(branca - alvo_y) <= passo // 2:
+            agora = leitor.opcoes(img)
+            if len(agora) != len(opcoes) or (menu and leitor.qual_menu(img, agora) != menu):
+                ctx.registrar("O menu mudou enquanto eu mirava: não cliquei, olhando de novo.")
+                return False
+            acesa = min(range(len(opcoes)), key=lambda i: abs(opcoes[i][1] - branca))
+            if acesa == k:
                 clique_seco(ctx)
                 return True
-            # acendeu a escolha errada: o mouse cai deslocado na tela deste PC
-            novo = dy + (alvo_y - branca)
-            if not aprendeu and abs(novo) <= 1.5 * passo:
-                aprendeu = True
-                ctx.registrar(f"A escolha acesa não era a certa: corrigindo o mouse em {novo:+d} px.")
-                self.dy = novo
-        # nunca ficou branca: avisa no diário, guarda foto e clica mesmo assim
+            ctx.registrar(f"Acendeu a escolha {acesa + 1} em vez da {k + 1}: ajustando o mouse.")
+            mira_y += (k - acesa) * passo
         c = _cursor()
-        ctx.registrar(f"A escolha {k + 1} não ficou branca (mouse em {c}, alvo "
-                      f"{x0 + alvo_x},{y0 + alvo_y}). Clicando mesmo assim.")
+        ctx.registrar(f"A escolha {k + 1} não acendeu (mouse em {c}). Não cliquei.")
         self.foto_problema(ctx, "escolha_nao_acendeu")
-        levar_mouse(ctx, x0 + alvo_x, y0 + alvo_y + getattr(self, "dy", 0))
-        ctx.esperar(0.2)
-        clique_seco(ctx)
         return False
 
     def clicar_ok(self, ctx, x0, y0, ok):
         """Clica no ✓ e confere que ele sumiu (senão tenta de novo um pouco deslocado)."""
-        dy = getattr(self, "dy", 0)
         for desvio in (0, -5, 5, 0):
-            x, y = x0 + ok[0], y0 + ok[1] + dy + desvio
+            x, y = x0 + ok[0], y0 + ok[1] + desvio
             ctx.aguardar_jogo()
             levar_mouse(ctx, x, y)
             ctx.esperar(0.2)
@@ -228,19 +220,15 @@ class MissaoDeEntrega(Tarefa):
         return False
 
     # ------------------------------------------------------------------ conversa
-    def escolher(self, opcoes, conversa):
-        """Qual escolha clicar (índice). 2 opções = a 1ª ("The crate is loaded" / entregar)."""
+    def escolher(self, opcoes, conversa, menu=None):
+        """Qual escolha clicar (índice), pelo menu que está NA TELA (não por contagem):
+        2 escolhas = a 1ª ("The crate is loaded").  Menu A ("A better rod / The crate") = 2ª.
+        Menu B ("Anything bigger? / Lv 45") = 1ª para a missão Lv 60, 2ª para a Lv 45.
+        Menu C ("And bigger than that? / Lv 60") = 2ª."""
         if len(opcoes) == 2:
-            conversa["ultimo"] = "menu2"
             return 0
-        caminho = CAMINHO_ACEITAR.get(conversa.get("caixa"), [1])
-        if conversa.get("ultimo") == "menu3" and conversa["menus3"] > 0:
-            # o mesmo menu continua na tela (o clique anterior não pegou): repete a escolha
-            conversa["menus3"] -= 1
-        conversa["ultimo"] = "menu3"
-        k = conversa["menus3"]
-        conversa["menus3"] += 1
-        return caminho[k] if k < len(caminho) else 1
+        lv45 = conversa.get("caixa") == "lv45"
+        return {"A": 1, "B": 1 if lv45 else 0, "C": 1}.get(menu)
 
     def responder_conversa(self, ctx, img, leitor, x0, y0, conversa):
         """Um passo da conversa. Devolve True se fez alguma coisa."""
@@ -260,10 +248,21 @@ class MissaoDeEntrega(Tarefa):
         if opcoes:
             opcoes, x0, y0 = self.confirma(ctx, lambda l, i: l.opcoes(i), opcoes)
             if opcoes:
-                k = self.escolher(opcoes, conversa)
-                ctx.status(f"Escolhendo a opção {k + 1} de {len(opcoes)}…")
-                ctx.registrar(f"Conversa: {len(opcoes)} escolhas, clicou na {k + 1}ª.")
-                self.clicar_escolha(ctx, x0, y0, opcoes, k)
+                img, leitor, x0, y0 = self.olhar(ctx)
+                menu = leitor.qual_menu(img, opcoes) if len(opcoes) == 3 else None
+                k = self.escolher(opcoes, conversa, menu)
+                if k is None or k >= len(opcoes):
+                    ctx.registrar(f"Menu de {len(opcoes)} escolhas que não reconheci "
+                                  f"(larguras {leitor.larguras(img, opcoes)}): olhando de novo.")
+                    conversa["desconhecido"] = conversa.get("desconhecido", 0) + 1
+                    if conversa["desconhecido"] in (3, 10):
+                        self.foto_problema(ctx, "menu_desconhecido")
+                    ctx.esperar(0.4)
+                    return True
+                conversa["desconhecido"] = 0
+                ctx.status(f"Menu {menu or '2'}: escolhendo a opção {k + 1} de {len(opcoes)}…")
+                ctx.registrar(f"Conversa: menu {menu or 'de 2'}, clicou na {k + 1}ª.")
+                self.clicar_escolha(ctx, x0, y0, opcoes, k, menu)
                 ctx.esperar(0.8)
                 return True
         seta = leitor.seta_continuar(img)
