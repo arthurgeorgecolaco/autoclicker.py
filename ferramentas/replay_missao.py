@@ -67,7 +67,7 @@ class Parou(BaseException):
 
 class Mouse:
     """Mouse falso: guarda a posição e registra os cliques (com movimento de verdade ou não)."""
-    def __init__(m): m.position, m.andou = (0, 0), False
+    def __init__(m): m.position, m.andou = (1239, 663), False   # começa em cima do Max (isca)
     def move(m, dx, dy): m.position = (m.position[0] + dx, m.position[1] + dy); m.andou = True
     def press(m, b): pass
     def release(m, b):
@@ -80,7 +80,7 @@ class Ctx(tf.Contexto):
     def __init__(s):
         s.ex = types.SimpleNamespace(mouse=Mouse(), ponto_sobre_app=lambda p=None: False)
         s.ajustes = json.loads(os.environ.get("AJ", "{}"))
-        s.alvos = {"isca_max": {"ponto": [1239, 663]}}
+        s.alvos = {}
         s._botoes_presos = set()
         s._teclas_presas = set()
         s.cont = 0

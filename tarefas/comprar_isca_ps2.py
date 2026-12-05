@@ -14,7 +14,10 @@ O lugar da isca é ensinado uma vez (alvo do tipo ponto): com a isca selecionada
 cima do "Max". O resto (escolhas, falas) é lido sozinho pela tela (veja _dialogo_ps2.py).
 """
 
+import json
 import time
+
+from tarefas import PASTA_DADOS
 
 from tarefas.missao_runo_ps2 import MissaoDeEntrega, clicar_roblox
 
@@ -26,34 +29,57 @@ class ComprarIsca(MissaoDeEntrega):
     descricao = ("Compra 99 iscas de cada vez no Baitmonger Nori e repete (Buy more). "
                  "Ensine uma vez onde fica o Max da isca que você quer.")
     unidade = "compras"
-    alvos = [
-        {"id": "isca_max", "nome": "Isca (botão Max)", "tipo": "ponto",
-         "quando": "a loja do Baitmonger Nori aberta, com a isca que você quer SELECIONADA "
-                   "(aparece o 1 e o botão Max)",
-         "dica": "Clique em cima do botão \"Max\" da isca"},
-    ]
+    alvos = []
+    sem_alvos = ("Nada para ensinar aqui: na 1ª vez, ao iniciar, ele pede para você deixar o "
+                 "mouse em cima do Max da isca por 5 segundos.")
     recomendado = {
         "compras": ("0", "Compra até o dinheiro acabar ou você parar."),
         "so_no_jogo": (True, "Não aperta nada se outra janela estiver na frente."),
     }
     dicas = [
         "Pare o personagem na frente do Baitmonger Nori.",
-        "Ensine o alvo uma vez: abra a loja, clique na isca para aparecer o Max e ensine o "
-        "ponto em cima do Max.",
+        "Na 1ª vez: abra a loja, clique na isca (aparece o Max), aperte Iniciar e deixe o "
+        "mouse parado em cima do Max até a contagem acabar.",
         "Não mexa a câmera nem o tamanho da janela depois de ensinar (a loja muda de lugar).",
         "Pode começar com a conversa aberta ou fechada (ele aperta T para falar com o Nori).",
         "Chat fechado (o T iria para o chat).",
     ]
     parametros = [
+        {"id": "marcar", "nome": "Marcar o Max de novo", "tipo": "bool", "padrao": False},
         {"id": "compras", "nome": "Quantas compras de 99", "tipo": "escolha", "padrao": "0",
          "opcoes": [("0", "Sem limite")] + [(str(n), f"{n} vezes") for n in (1, 2, 3, 5, 10, 20, 50)]},
         {"id": "so_no_jogo", "nome": "Só agir com o Roblox na frente", "tipo": "bool",
          "padrao": True},
     ]
 
+    def arquivo(self):
+        return PASTA_DADOS / f"{self.id}_max.json"
+
+    def ponto_max(self, ctx):
+        """Onde fica o Max. Na 1ª vez (ou com "Marcar o Max de novo") pega a posição do mouse
+        depois de uma contagem de 5 s, com a pessoa segurando o mouse em cima do Max."""
+        if not ctx.ajustes.get("marcar"):
+            try:
+                x, y = json.loads(self.arquivo().read_text(encoding="utf-8"))["max"]
+                return int(x), int(y)
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+        for falta in range(5, 0, -1):
+            ctx.status(f"MARCAR O MAX: no jogo, clique na isca e deixe o mouse PARADO em cima "
+                       f"do botão Max ({falta} s)…", diario=False)
+            ctx.esperar(1)
+        x, y = (int(v) for v in ctx.ex.mouse.position)
+        if ctx.ex.ponto_sobre_app((x, y)):
+            ctx.parar_com_aviso("O mouse estava em cima do AutoClicker, não do Max. "
+                                "Inicie de novo e leve o mouse até o Max do jogo.")
+        PASTA_DADOS.mkdir(parents=True, exist_ok=True)
+        self.arquivo().write_text(json.dumps({"max": [x, y]}), encoding="utf-8")
+        ctx.registrar(f"Max marcado em ({x}, {y}).")
+        return x, y
+
     def executar(self, ctx):
         limite = int(ctx.ajustes.get("compras", "0"))
-        ix, iy = ctx.ponto("isca_max")
+        ix, iy = self.ponto_max(ctx)
         estado = {"comprando": False}     # True depois do "Buy the selection" (próximo 2 = Deal)
         feitas = 0
         tentativas_t = 0
