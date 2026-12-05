@@ -106,7 +106,7 @@ class ComprarIsca(MissaoDeEntrega):
                 # a loja: escolhe a isca, aperta Max e "Buy the selection"
                 if limite and feitas >= limite:
                     ctx.registrar(f"Fez as {feitas} compras pedidas: fechando (Farewell).")
-                    self.clicar(ctx, x0, y0, opcoes[2])
+                    self.clicar_escolha(ctx, x0, y0, opcoes, 2)
                     ctx.esperar(0.8)
                     return
                 mesmo_menu += 1
@@ -120,14 +120,14 @@ class ComprarIsca(MissaoDeEntrega):
                 clicar_roblox(ctx, ix, iy)          # 2º clique é no Max (99)
                 ctx.esperar(0.4)
                 ctx.status("Buy the selection…")
-                self.clicar(ctx, x0, y0, opcoes[0])
+                self.clicar_escolha(ctx, x0, y0, opcoes, 0)
                 estado["comprando"] = True
                 ctx.esperar(0.9)
                 parado_desde = None
                 continue
             if opcoes and len(opcoes) == 2:
                 # "Deal / Let me look again" ou "Buy more / Close": os dois são a 1ª
-                self.clicar(ctx, x0, y0, opcoes[0])
+                self.clicar_escolha(ctx, x0, y0, opcoes, 0)
                 if estado["comprando"]:
                     estado["comprando"] = False
                     feitas += 1

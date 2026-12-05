@@ -139,6 +139,37 @@ class Leitor:
             return [(xc, int(topo + alt / 2 + k * passo)) for k in range(qtd)]
         return []
 
+    def pilula_branca(self, img):
+        """y do centro da escolha que está BRANCA (o mouse está em cima dela), ou None.
+        O arthur (05/12): "quando a fala fica branca ela consegue ser clicada"."""
+        e = self.e
+        x1, x2 = self._x(250), self._x(335)
+        y1, y2 = self._y(0.74), self._y(0.965)
+        cols = list(range(x1, min(x2, self.w), max(1, int(3 * e))))
+        if not cols:
+            return None
+        linhas = []
+        for y in range(y1, min(y2, self.h)):
+            n = sum(1 for x in cols if min(img.pixel(x, y)) >= 205)
+            if n >= len(cols) * 0.3:
+                linhas.append(y)
+        if not linhas:
+            return None
+        # maior bloco de linhas brancas (o texto escuro abre buracos de poucos px)
+        blocos, atual = [], [linhas[0], linhas[0]]
+        for y in linhas[1:]:
+            if y - atual[1] <= max(2, int(8 * e)):
+                atual[1] = y
+            else:
+                blocos.append(atual)
+                atual = [y, y]
+        blocos.append(atual)
+        bons = [b for b in blocos if 14 * e <= b[1] - b[0] + 1 <= 36 * e]
+        if not bons:
+            return None
+        b = max(bons, key=lambda b: b[1] - b[0])
+        return (b[0] + b[1]) // 2
+
     # ------------------------------------------------------------------ ▼ branco
     def seta_continuar(self, img):
         """(x, y) do triângulo branco ▼ embaixo do texto (falta clicar para continuar), ou None."""

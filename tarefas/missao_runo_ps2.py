@@ -37,31 +37,58 @@ CAMINHO_ACEITAR = {
 }
 
 
-def clicar_roblox(ctx, x, y):
-    """Clique que o Roblox aceita nos botões da conversa (corrigido 05/12, vídeo do arthur).
+def _cursor():
+    try:
+        from tarefas.pescar_project_slayers import cursor_na_tela
+        return cursor_na_tela()
+    except Exception:
+        return None
 
-    Antes o mouse era TELEPORTADO para o botão e clicava na hora: o Roblox não percebia o
-    mouse em cima (o botão nem ficava branco) e ignorava o clique, então a conversa travava
-    no menu. Agora: leva o mouse para perto, ANDA uns pixels até o botão (movimento de
-    verdade), espera o botão acender e clica segurando um pouquinho. O mouse fica lá."""
-    from tarefas import _botao
-    ex = ctx.ex
+
+def levar_mouse(ctx, x, y):
+    """Leva o mouse ATÉ (x, y) em passinhos (o Roblox só "vê" o mouse em cima de um botão
+    quando o mouse anda de verdade) e balança 1 px no fim."""
+    m = ctx.ex.mouse
     x, y = int(x), int(y)
-    if ex.ponto_sobre_app((x, y)):
-        ctx.parar_com_aviso("O botão do jogo fica embaixo do AutoClicker. Mova o app para o lado.")
-    ctx.aguardar_jogo()
-    m = ex.mouse
-    m.position = (x - 8, y - 4)
-    ctx.esperar(0.05)
-    for _ in range(4):
-        m.move(2, 1)
-        ctx.esperar(0.025)
-    ctx.esperar(0.12)
+    try:
+        ax, ay = (int(v) for v in m.position)
+    except Exception:
+        ax, ay = x - 40, y - 20
+    passos = 8
+    for i in range(1, passos + 1):
+        m.position = (ax + (x - ax) * i // passos, ay + (y - ay) * i // passos)
+        ctx.esperar(0.012)
+    m.move(1, 0)
+    ctx.esperar(0.03)
+    m.move(-1, 0)
+
+
+def balancar(ctx):
+    m = ctx.ex.mouse
+    m.move(0, 1)
+    ctx.esperar(0.03)
+    m.move(0, -1)
+
+
+def clique_seco(ctx):
+    from tarefas import _botao
+    m = ctx.ex.mouse
     b = _botao("left")
     m.press(b)
-    ctx.esperar(0.07)
+    ctx.esperar(0.08)
     m.release(b)
     ctx.esperar(0.05)
+
+
+def clicar_roblox(ctx, x, y):
+    """Clique simples para o que não acende (isca, caixa de fala): anda até lá, espera, clica."""
+    x, y = int(x), int(y)
+    if ctx.ex.ponto_sobre_app((x, y)):
+        ctx.parar_com_aviso("O botão do jogo fica embaixo do AutoClicker. Mova o app para o lado.")
+    ctx.aguardar_jogo()
+    levar_mouse(ctx, x, y)
+    ctx.esperar(0.15)
+    clique_seco(ctx)
 
 
 class MissaoDeEntrega(Tarefa):
@@ -88,6 +115,88 @@ class MissaoDeEntrega(Tarefa):
 
     def clicar(self, ctx, x0, y0, ponto):
         clicar_roblox(ctx, x0 + ponto[0], y0 + ponto[1])
+
+    def clicar_escolha(self, ctx, x0, y0, opcoes, k):
+        """Clica na escolha k SÓ quando ela fica branca (mouse em cima), como o arthur faz.
+        Se outra escolha acende, o mouse está deslocado: corrige e guarda a correção (dy)."""
+        alvo_x, alvo_y = opcoes[k]
+        passo = (opcoes[1][1] - opcoes[0][1]) if len(opcoes) > 1 else 34
+        aprendeu = False
+        for tentativa in range(4):
+            dy = getattr(self, "dy", 0)
+            if tentativa == 2:
+                dy += passo // 3          # nada acendeu: tenta um pouco abaixo / acima
+            elif tentativa == 3:
+                dy -= passo // 3
+            x, y = x0 + alvo_x, y0 + alvo_y + dy
+            if ctx.ex.ponto_sobre_app((x, y)):
+                ctx.parar_com_aviso("A conversa fica embaixo do AutoClicker. Mova o app para o lado.")
+            ctx.aguardar_jogo()
+            levar_mouse(ctx, x, y)
+            branca = None
+            for _ in range(8):                  # até ~1,3 s esperando acender
+                ctx.esperar(0.12)
+                img, leitor, _, _ = self.olhar(ctx)
+                branca = leitor.pilula_branca(img)
+                if branca is not None:
+                    break
+                balancar(ctx)
+            if branca is None:
+                continue
+            if abs(branca - alvo_y) <= passo // 2:
+                clique_seco(ctx)
+                return True
+            # acendeu a escolha errada: o mouse cai deslocado na tela deste PC
+            novo = dy + (alvo_y - branca)
+            if not aprendeu and abs(novo) <= 1.5 * passo:
+                aprendeu = True
+                ctx.registrar(f"A escolha acesa não era a certa: corrigindo o mouse em {novo:+d} px.")
+                self.dy = novo
+        # nunca ficou branca: avisa no diário, guarda foto e clica mesmo assim
+        c = _cursor()
+        ctx.registrar(f"A escolha {k + 1} não ficou branca (mouse em {c}, alvo "
+                      f"{x0 + alvo_x},{y0 + alvo_y}). Clicando mesmo assim.")
+        self.foto_problema(ctx, "escolha_nao_acendeu")
+        levar_mouse(ctx, x0 + alvo_x, y0 + alvo_y + getattr(self, "dy", 0))
+        ctx.esperar(0.2)
+        clique_seco(ctx)
+        return False
+
+    def clicar_ok(self, ctx, x0, y0, ok):
+        """Clica no ✓ e confere que ele sumiu (senão tenta de novo um pouco deslocado)."""
+        dy = getattr(self, "dy", 0)
+        for desvio in (0, -5, 5, 0):
+            x, y = x0 + ok[0], y0 + ok[1] + dy + desvio
+            ctx.aguardar_jogo()
+            levar_mouse(ctx, x, y)
+            ctx.esperar(0.2)
+            balancar(ctx)
+            ctx.esperar(0.1)
+            clique_seco(ctx)
+            for _ in range(6):
+                ctx.esperar(0.15)
+                img, leitor, _, _ = self.olhar(ctx)
+                if not leitor.botao_ok(img):
+                    return True
+        ctx.registrar(f"O ✓ não sumiu depois de 4 cliques (mouse em {_cursor()}).")
+        self.foto_problema(ctx, "ok_nao_pegou")
+        return False
+
+    def foto_problema(self, ctx, nome):
+        """Guarda uma foto da tela em diagnostico/ para eu ver o que aconteceu (no máx. 10)."""
+        try:
+            from pathlib import Path
+            from tarefas.pescar_project_slayers import salvar_png
+            pasta = Path(__file__).resolve().parent.parent / "diagnostico" / "missoes"
+            pasta.mkdir(parents=True, exist_ok=True)
+            if len(list(pasta.glob("*.png"))) >= 10:
+                return
+            img, _, _, _ = self.olhar(ctx)
+            caminho = pasta / f"{nome}_{time.strftime('%H%M%S')}.png"
+            salvar_png(caminho, img)
+            ctx.registrar(f"Foto da tela salva: {caminho}")
+        except Exception:
+            pass
 
     def confirma(self, ctx, funcao, primeiro):
         """Olha de novo um instante depois: só age se a mesma coisa continua lá (o jogo faz as
@@ -141,11 +250,11 @@ class MissaoDeEntrega(Tarefa):
             if ok:
                 conversa["ultimo"] = "ok"
                 ctx.status("Aceitando a missão de novo (✓)…")
-                ctx.registrar("Conversa: clicou no ✓ (aceitar de novo).")
-                self.clicar(ctx, x0, y0, ok)
-                ctx.contar()
-                conversa["entregas"] += 1
-                ctx.esperar(0.9)
+                if self.clicar_ok(ctx, x0, y0, ok):
+                    ctx.registrar("Conversa: clicou no ✓ (aceitar de novo) e ele sumiu.")
+                    ctx.contar()
+                    conversa["entregas"] += 1
+                ctx.esperar(0.6)
                 return True
         opcoes = leitor.opcoes(img)
         if opcoes:
@@ -154,7 +263,7 @@ class MissaoDeEntrega(Tarefa):
                 k = self.escolher(opcoes, conversa)
                 ctx.status(f"Escolhendo a opção {k + 1} de {len(opcoes)}…")
                 ctx.registrar(f"Conversa: {len(opcoes)} escolhas, clicou na {k + 1}ª.")
-                self.clicar(ctx, x0, y0, opcoes[k])
+                self.clicar_escolha(ctx, x0, y0, opcoes, k)
                 ctx.esperar(0.8)
                 return True
         seta = leitor.seta_continuar(img)
