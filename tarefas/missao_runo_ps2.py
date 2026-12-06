@@ -201,11 +201,11 @@ class MissaoDeEntrega(Tarefa):
         self.foto_problema(ctx, "escolha_nao_acendeu")
         return False
 
-    def clicar_ok(self, ctx, x0, y0, ok):
+    def clicar_ok(self, ctx, x0, y0, ok, dx=0):
         """Clica no ✓ como o arthur sugeriu (05/12): passa o mouse por cima, espera aparecer o
         DEDO e só então clica. Confere que o ✓ sumiu (senão tenta de novo um pouco deslocado)."""
         for desvio in (0, -4, 4, 0, 0):
-            x, y = x0 + ok[0], y0 + ok[1] + desvio
+            x, y = x0 + ok[0] + dx, y0 + ok[1] + desvio
             ctx.aguardar_jogo()
             levar_mouse(ctx, x, y - 45)          # em cima do texto "again?" (sem botão)
             ctx.esperar(0.1)
@@ -299,6 +299,26 @@ class MissaoDeEntrega(Tarefa):
             ok, x0, y0 = self.confirma(ctx, lambda l, i: l.botao_ok(i), ok)
             if ok:
                 conversa["ultimo"] = "ok"
+                # 06/12: o ✓ aceita de novo a MESMA missão. Se a que está ativa é a errada
+                # ("The Morning Haul", Lv 45), o macro ficava preso nela para sempre. Mede o
+                # nome amarelo: se for a errada, clica no ✗ vermelho e pega a certa no menu.
+                img2, leitor2, _, _ = self.olhar(ctx)
+                largura = max(leitor.largura_nome_missao(img, ok),
+                              leitor2.largura_nome_missao(img2, ok))
+                caixa = conversa.get("caixa")      # só o Runo tem; o Akio nunca recusa
+                errada = ((caixa == "lv60" and largura >= 120)
+                          or (caixa == "lv45" and 0 < largura < 120))
+                if errada:
+                    nome = "The Morning Haul (Lv 45)" if largura >= 120 else "The Good Catch (Lv 60)"
+                    ctx.status(f"Missão errada ({nome}): recusando no ✗…")
+                    ctx.registrar(f"Conversa: o ✓ ia repetir {nome} (nome com {largura} px), "
+                                  "que não é a escolhida: cliquei no ✗ para pegar a certa no menu.")
+                    self.clicar_ok(ctx, x0, y0, ok, dx=int(65 * leitor.e))
+                    conversa["recusas"] = conversa.get("recusas", 0) + 1
+                    if conversa["recusas"] in (1, 5):
+                        self.foto_problema(ctx, "missao_errada_recusada")
+                    ctx.esperar(0.6)
+                    return True
                 ctx.status("Aceitando a missão de novo (✓)…")
                 if self.clicar_ok(ctx, x0, y0, ok):
                     ctx.registrar("Conversa: clicou no ✓ (aceitar de novo) e ele sumiu.")

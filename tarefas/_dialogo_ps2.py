@@ -83,6 +83,27 @@ class Leitor:
             return None
         return gx, gy
 
+    def largura_nome_missao(self, img, ok):
+        """Largura (px da tela de referência) do NOME AMARELO da missão no "Take '...' again?",
+        que fica acima do ✓. Medido no vídeo de 06/12: "The Good Catch" ~106-117,
+        "The Deep Catch" (Akio) ~116, "The Morning Haul" (Lv 45) ~123-131. 0 = não achou."""
+        e = self.e
+        gx, gy = ok
+        x1, x2 = max(0, int(self.cx - 160 * e)), min(self.w - 1, int(self.cx + 160 * e))
+        y1, y2 = max(0, int(gy - 60 * e)), max(0, int(gy - 30 * e))
+        esq = dir_ = None
+        for y in range(y1, y2 + 1):
+            for x in range(x1, x2 + 1):
+                r, g, b = img.pixel(x, y)
+                if r > 200 and 130 < g < 200 and b < 90:
+                    if esq is None or x < esq:
+                        esq = x
+                    if dir_ is None or x > dir_:
+                        dir_ = x
+        if esq is None:
+            return 0
+        return round((dir_ - esq) / e)
+
     # ------------------------------------------------------------------ escolhas
     def opcoes(self, img):
         """Lista de (x, y) das escolhas (pílulas) de cima para baixo. [] se não há.
