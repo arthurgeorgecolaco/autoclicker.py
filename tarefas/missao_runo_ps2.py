@@ -153,51 +153,97 @@ class MissaoDeEntrega(Tarefa):
     def clicar(self, ctx, x0, y0, ponto):
         clicar_roblox(ctx, x0 + ponto[0], y0 + ponto[1])
 
+    _desvio_y = 0      # quanto o mouse precisa andar a mais (aprendido na varredura)
+
+    def _qual_acesa(self, ctx, opcoes):
+        """Foto agora: índice da escolha branca (com o mouse em cima), None se nenhuma, ou
+        "mudou" se o menu na tela já não é o mesmo."""
+        img, leitor, _, _ = self.olhar(ctx)
+        branca = leitor.pilula_branca(img)
+        if branca is None:
+            return None, img, leitor
+        acesa = min(range(len(opcoes)), key=lambda i: abs(opcoes[i][1] - branca))
+        if abs(opcoes[acesa][1] - branca) > 20 * leitor.e:
+            return None, img, leitor
+        return acesa, img, leitor
+
     def clicar_escolha(self, ctx, x0, y0, opcoes, k, menu=None):
         """Clica na escolha k SÓ quando ELA está branca (mouse em cima), como o arthur faz.
-        Foto de 05/12: com a mira na 2ª escolha, acendeu a 1ª. Então: olha QUAL escolha
-        acendeu (a mais perto da parte branca) e anda o mouse a diferença até a certa."""
+
+        06/12: no PC do arthur o mouse não cai onde a foto diz (a escolha errada acendia, ou
+        nenhuma). Então, se o 1º toque não acende a certa, VARRE a coluna das escolhas de cima
+        para baixo, devagar, olhando qual acende, e para quando a certa ficar branca. A
+        diferença encontrada é guardada e usada direto nas próximas vezes."""
         alvo_x, _ = opcoes[k]
         passo = (opcoes[1][1] - opcoes[0][1]) if len(opcoes) > 1 else 34
-        mira_y = opcoes[k][1]
-        for tentativa in range(6):
-            x, y = x0 + alvo_x, y0 + mira_y
-            if ctx.ex.ponto_sobre_app((x, y)):
-                ctx.parar_com_aviso("A conversa fica embaixo do AutoClicker. Mova o app para o lado.")
+        x = x0 + alvo_x
+        if ctx.ex.ponto_sobre_app((x, y0 + opcoes[k][1])):
+            ctx.parar_com_aviso("A conversa fica embaixo do AutoClicker. Mova o app para o lado.")
+
+        def clicar_agora(antes, my):
+            dedo = esperar_dedo(ctx, antes, 0.4)
+            clique_seco(ctx)
+            self._desvio_y = my - (y0 + opcoes[k][1])
+            ctx.registrar(f"Escolha {k + 1}: acendeu e cliquei (desvio {self._desvio_y:+d} px"
+                          + ("" if dedo is None else f", dedo {'apareceu' if dedo else 'NÃO apareceu'}") + ").")
+            return True
+
+        for volta in range(2):
             ctx.aguardar_jogo()
-            levar_mouse(ctx, x - 160, y)    # do lado da escolha (fora dela)
+            # 1) toque direto (com o desvio aprendido)
+            my = y0 + opcoes[k][1] + self._desvio_y
+            levar_mouse(ctx, x - 160, my)       # do lado da escolha (fora dela)
             ctx.esperar(0.05)
             antes = forma_do_cursor()
-            levar_mouse(ctx, x, y)
-            dedo = esperar_dedo(ctx, antes, 0.5)
-            branca = None
-            for _ in range(8):                  # até ~1,3 s esperando acender
-                ctx.esperar(0.12)
-                img, leitor, _, _ = self.olhar(ctx)
-                branca = leitor.pilula_branca(img)
-                if branca is not None:
+            levar_mouse(ctx, x, my)
+            for _ in range(4):
+                ctx.esperar(0.1)
+                acesa, img, leitor = self._qual_acesa(ctx, opcoes)
+                if acesa is not None:
                     break
                 balancar(ctx)
-            if branca is None:
-                mira_y += (passo // 4) * (1 if tentativa % 2 == 0 else -2)  # varre um pouco
-                continue
-            agora = leitor.opcoes(img)
-            if len(agora) != len(opcoes) or (menu and leitor.qual_menu(img, agora) != menu):
-                ctx.registrar("O menu mudou enquanto eu mirava: não cliquei, olhando de novo.")
-                return False
-            acesa = min(range(len(opcoes)), key=lambda i: abs(opcoes[i][1] - branca))
             if acesa == k:
-                if dedo is False:
-                    balancar(ctx)
-                    dedo = esperar_dedo(ctx, antes, 0.4)
-                clique_seco(ctx)
-                if dedo is not None:
-                    ctx.registrar(f"Escolha {k + 1}: dedo {'apareceu' if dedo else 'NÃO apareceu'}.")
-                return True
-            ctx.registrar(f"Acendeu a escolha {acesa + 1} em vez da {k + 1}: ajustando o mouse.")
-            mira_y += (k - acesa) * passo
-        c = _cursor()
-        ctx.registrar(f"A escolha {k + 1} não acendeu (mouse em {c}). Não cliquei.")
+                if menu and leitor.qual_menu(img, leitor.opcoes(img)) not in (menu, None):
+                    ctx.registrar("O menu mudou enquanto eu mirava: não cliquei.")
+                    return False
+                return clicar_agora(antes, my)
+            self._desvio_y = 0                  # o desvio guardado não serviu: mede de novo
+            # 2) varredura: de 2 escolhas acima da 1ª até 2 abaixo da última
+            topo = y0 + opcoes[0][1] - 2 * passo
+            fundo = y0 + opcoes[-1][1] + 2 * passo
+            ctx.registrar(f"Escolha {k + 1} não acendeu no toque direto (acesa: "
+                          f"{'nenhuma' if acesa is None else acesa + 1}): varrendo a coluna.")
+            vistas = []
+            meio = max(2, int(passo * 0.38))    # da borda da escolha até perto do meio
+            my = topo
+            levar_mouse(ctx, x, my)
+            while my <= fundo:
+                ctx.esperar(0.07)
+                acesa, img, leitor = self._qual_acesa(ctx, opcoes)
+                vistas.append(acesa)
+                if acesa == k:
+                    # anda mais um pouco para o meio da escolha, confere e clica
+                    m = ctx.ex.mouse
+                    m.move(0, meio)
+                    my += meio
+                    ctx.esperar(0.1)
+                    acesa2, img, leitor = self._qual_acesa(ctx, opcoes)
+                    if acesa2 != k:
+                        m.move(0, -meio)
+                        my -= meio
+                        ctx.esperar(0.1)
+                    agora = leitor.opcoes(img)
+                    if (len(agora) != len(opcoes)
+                            or (menu and leitor.qual_menu(img, agora) not in (menu, None))):
+                        ctx.registrar("O menu mudou enquanto eu mirava: não cliquei.")
+                        return False
+                    return clicar_agora(None, my)
+                d = max(2, passo // 6)
+                ctx.ex.mouse.move(0, d)          # anda de verdade (o Roblox vê o movimento)
+                my += d
+            ctx.registrar(f"Varredura sem acender a escolha {k + 1} (viu: "
+                          f"{[v + 1 for v in vistas if v is not None] or 'nada'}).")
+        ctx.registrar(f"A escolha {k + 1} não acendeu (mouse em {_cursor()}). Não cliquei.")
         self.foto_problema(ctx, "escolha_nao_acendeu")
         return False
 
