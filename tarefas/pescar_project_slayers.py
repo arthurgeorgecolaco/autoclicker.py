@@ -359,10 +359,11 @@ class PescarProjectSlayers(Tarefa):
                  "Deixe o Roblox em tela cheia e a água limpa à frente.")
     # v48: coisas que a pessoa ensina JOGANDO (a aba Tarefas mostra um botão para cada uma)
     ensinos = [
-        {"id": "fisgada", "nome": "Fisgar o peixe (clique no \"!\")",
-         "dica": (f"Aperte Ensinar e pesque você mesmo {ENSINAR_AMOSTRAS} peixes. Quando aparecer o "
-                  "\"!\", clique/segure do jeito certo. O programa só olha (não clica) e aprende "
-                  "quanto tempo esperar e segurar. Esc cancela.")},
+        {"id": "fisgada", "nome": "Pegar o peixe (fisgar e coletar)",
+         "dica": (f"Aperte Ensinar e pesque você mesmo {ENSINAR_AMOSTRAS} peixes, do começo ao fim: "
+                  "clique no \"!\" e, no final, segure o clique ou o T para pegar o peixe (Claim). "
+                  "O programa só olha (não clica) e aprende quando apertar e quanto tempo segurar. "
+                  "Esc cancela.")},
     ]
 
     recomendado = {
@@ -403,9 +404,10 @@ class PescarProjectSlayers(Tarefa):
          "opcoes": [("clique", "Clique"), ("segurar", "Segurar 1 s")]},
         {"id": "espera_max", "nome": "Espera máxima pelo \"!\"", "tipo": "escolha",
          "padrao": "15", "opcoes": [(str(n), f"{n} s") for n in (5, 8, 10, 15, 20, 30, 60)]},
-        {"id": "coleta", "nome": "Como coletar o peixe", "tipo": "escolha", "padrao": "t",
-         "opcoes": [("t", "Segurar T"), ("guardar", "Guardar a vara e pegar de novo")]},
-        {"id": "segundos_t", "nome": "Coletar: segurar T por", "tipo": "escolha",
+        {"id": "coleta", "nome": "Pegar o peixe", "tipo": "escolha", "padrao": "t",
+         "opcoes": [("t", "Segurar T"), ("clique", "Segurar clique"), ("ensinado", "Como ensinei"),
+                    ("guardar", "Guardar vara")]},
+        {"id": "segundos_t", "nome": "Coletar: segurar por", "tipo": "escolha",
          "padrao": "3", "opcoes": [("0", "Não coletar")] + [(str(n), f"{n} s") for n in range(1, 7)]},
         {"id": "recuar_s", "nome": "A cada 30 min, recuar um passo (S)", "tipo": "bool",
          "padrao": True},
@@ -677,15 +679,24 @@ class PescarProjectSlayers(Tarefa):
         ouve o botão esquerdo do mouse: anota quanto tempo depois do "!" cada clique começou e
         quanto durou, até o medidor aparecer. Com ENSINAR_AMOSTRAS fisgadas que deram certo,
         guarda o jeito médio e passa "Fisgar no !" para "Como ensinei"."""
-        from pynput import mouse as _mouse
+        from pynput import mouse as _mouse, keyboard as _teclado
         self.medir_tela(ctx)
-        eventos = []                                  # (hora, apertou?)
+        eventos = []                                  # (hora, apertou?) do botão esquerdo
+        apertos_t = []                                # (hora, apertou?) da tecla T (coleta)
         def ao_clicar(x, y, botao, apertou):
             if botao == _mouse.Button.left:
                 eventos.append((time.perf_counter(), bool(apertou)))
+        def tecla_t(k, apertou):
+            if getattr(k, "char", None) in ("t", "T"):
+                if apertou and apertos_t and apertos_t[-1][1]:
+                    return                            # repetição do Windows com T segurada
+                apertos_t.append((time.perf_counter(), apertou))
         ouvinte = _mouse.Listener(on_click=ao_clicar)
         ouvinte.start()
-        amostras, falhou = [], 0
+        ouvinte_t = _teclado.Listener(on_press=lambda k: tecla_t(k, True),
+                                      on_release=lambda k: tecla_t(k, False))
+        ouvinte_t.start()
+        amostras, coletas, falhou = [], [], 0
         ctx.registrar("ENSINAR fisgada: pesque você mesmo; o programa só olha.")
         try:
             while len(amostras) < ENSINAR_AMOSTRAS:
@@ -699,6 +710,7 @@ class PescarProjectSlayers(Tarefa):
                                         "lance a vara e tente de novo.")
                 t_aviso = time.perf_counter()
                 ctx.status(f"ENSINAR {n}/{ENSINAR_AMOSTRAS}: vi o \"!\". Fisgue!")
+                del apertos_t[:]
                 medidor_em = None
                 while time.perf_counter() - t_aviso < 10:
                     if self.olhar(ctx)["medidor"]:
@@ -744,18 +756,74 @@ class PescarProjectSlayers(Tarefa):
                                                                  and self.olhar(ctx)["aviso"]):
                             break
                     ctx.esperar(0.1)
+                # v48: a coleta (pegar o peixe no fim): o que a pessoa segura (clique ou T) até
+                # ~8 s depois do medidor sumir. Clique curto (lançar a vara de novo) não conta.
+                if medidor_em and cliques and sumiu:
+                    ctx.status("ENSINAR: agora pegue o peixe (segure o clique ou o T)…")
+                    fim = sumiu + 8.0
+                    while time.perf_counter() < fim:
+                        ctx.esperar(0.1)
+                        if time.perf_counter() - sumiu > 1.0 and self.olhar(ctx)["aviso"]:
+                            break
+                    segurou = []
+                    for tipo, lista in (("clique", eventos), ("t", apertos_t)):
+                        desde = None
+                        for t, apertou in list(lista):
+                            if apertou:
+                                desde = t
+                            elif desde is not None:
+                                segurou.append((t - desde, tipo, desde))
+                                desde = None
+                        if desde is not None:
+                            segurou.append((time.perf_counter() - desde, tipo, desde))
+                    segurou = [x for x in segurou if x[0] >= 0.5 and x[2] >= sumiu - 1.0]
+                    if segurou:
+                        dur, tipo, desde = max(segurou)
+                        coletas.append({"tipo": tipo, "espera": round(max(0.0, desde - sumiu), 2),
+                                        "segura": round(dur, 2)})
+                        ctx.registrar(f"ENSINAR coleta: {'clique' if tipo == 'clique' else 'T'} "
+                                      f"{desde - sumiu:.2f} s depois do medidor sumir, segurou {dur:.2f} s.")
+                    else:
+                        ctx.registrar("ENSINAR coleta: não vi o clique nem o T segurado (≥0,5 s).")
                 del eventos[:]
         finally:
             ouvinte.stop()
+            ouvinte_t.stop()
         padrao = self.media_fisgadas(amostras)
         dados = _tf.ler_dados(self.id)
         dados["fisgada"] = {"padrao": padrao, "amostras": amostras,
                             "quando": datetime.now().strftime("%d/%m/%Y %H:%M")}
         dados["ajustes"]["fisgar"] = "ensinado"
+        coleta = self.media_coletas(coletas)
+        texto_coleta = ""
+        if coleta:
+            dados["coleta"] = coleta
+            dados["ajustes"]["coleta"] = "ensinado"
+            texto_coleta = f" Para pegar o peixe: {self.texto_coleta(coleta)}."
         _tf.salvar_dados(self.id, dados)
-        ctx.registrar(f"ENSINAR fisgada: aprendi {self.texto_fisgada(padrao)}.")
-        ctx.parar_com_aviso(f"Aprendi sua fisgada: {self.texto_fisgada(padrao)}. \"Fisgar no !\" "
-                            "ficou em \"Como ensinei\". Aperte Iniciar para pescar.")
+        ctx.registrar(f"ENSINAR: aprendi a fisgada ({self.texto_fisgada(padrao)}).{texto_coleta}")
+        ctx.parar_com_aviso(f"Aprendi! Fisgar: {self.texto_fisgada(padrao)}.{texto_coleta} Os ajustes "
+                            "ficaram em \"Como ensinei\". Aperte Iniciar para pescar.")
+
+    @staticmethod
+    def media_coletas(coletas):
+        """O jeito mais usado (clique ou T) e a mediana da espera e do tempo segurado."""
+        if not coletas:
+            return None
+        tipos = [c["tipo"] for c in coletas]
+        tipo = max(set(tipos), key=lambda t: (tipos.count(t), t == "t"))
+        cs = [c for c in coletas if c["tipo"] == tipo]
+        def mediana(v):
+            v = sorted(v)
+            m = len(v) // 2
+            return v[m] if len(v) % 2 else (v[m - 1] + v[m]) / 2
+        return {"tipo": tipo, "espera": round(mediana([c["espera"] for c in cs]), 2),
+                "segura": round(mediana([c["segura"] for c in cs]), 2), "amostras": coletas}
+
+    @staticmethod
+    def texto_coleta(c):
+        nome = "o clique" if c["tipo"] == "clique" else "o T"
+        return f"espera {c['espera']:.1f} s e segura {nome} {c['segura']:.1f} s".replace(".", ",")
 
     @staticmethod
     def media_fisgadas(amostras):
@@ -775,7 +843,11 @@ class PescarProjectSlayers(Tarefa):
     def resumo_ensino(self, eid, dados):
         """Linha mostrada na aba Tarefas embaixo de "Fisgar o peixe" depois de ensinado."""
         f = dados.get(eid) or {}
-        return f"Aprendido{' em ' + f['quando'] if f.get('quando') else ''}: {self.texto_fisgada(f.get('padrao'))}."
+        texto = (f"Aprendido{' em ' + f['quando'] if f.get('quando') else ''}: fisgar "
+                 f"{self.texto_fisgada(f.get('padrao'))}")
+        if dados.get("coleta"):
+            texto += f"; pegar o peixe: {self.texto_coleta(dados['coleta'])}"
+        return texto + "."
 
     @staticmethod
     def texto_fisgada(padrao):
@@ -800,9 +872,34 @@ class PescarProjectSlayers(Tarefa):
             self.apertar_vara(ctx, True)
             return
         segundos = float(aj.get("segundos_t", "3"))
+        tipo, espera = ("clique" if aj.get("coleta") == "clique" else "t"), 0.0
+        if aj.get("coleta") == "ensinado":
+            c = self.coleta_ensinada()
+            if c:
+                # v48: o ensinado conta do medidor sumir; aqui já passaram ~1,4 s (fim + 0,4 s)
+                tipo, espera, segundos = c["tipo"], max(0.0, c["espera"] - 1.4), c["segura"] + 0.3
+            else:
+                ctx.registrar("Coletar \"Como ensinei\", mas nada foi ensinado ainda: segurando T.")
         if segundos > 0:
-            ctx.status(f"Coletando (segurando T por {segundos:.0f} s)…")
-            ctx.segurar_tecla("t", segundos)
+            if espera:
+                ctx.esperar(espera)
+            if tipo == "clique":
+                ctx.status(f"Pegando o peixe (segurando o clique por {segundos:.1f} s)…")
+                ctx.segurar(segundos)
+            else:
+                ctx.status(f"Coletando (segurando T por {segundos:.1f} s)…")
+                ctx.segurar_tecla("t", segundos)
+
+    def coleta_ensinada(self):
+        """{"tipo": "t"|"clique", "espera": s depois do medidor sumir, "segura": s} ou None."""
+        try:
+            c = _tf.ler_dados(self.id).get("coleta") or {}
+            if c.get("tipo") in ("t", "clique"):
+                return {"tipo": c["tipo"], "espera": min(5.0, max(0.0, float(c["espera"]))),
+                        "segura": min(FISGAR_MAX, max(0.1, float(c["segura"])))}
+        except Exception:
+            pass
+        return None
 
     def tela_jogo(self, ctx):
         """(x0, y0, w, h): onde o jogo está na tela. Tela cheia = (0, 0, largura, altura)."""

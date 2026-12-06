@@ -62,12 +62,23 @@ class Ouvinte:
     def start(self): pass
     def stop(self): pass
 botao = types.SimpleNamespace(left="L", right="R")
-sys.modules["pynput"] = types.SimpleNamespace(mouse=types.SimpleNamespace(Listener=Ouvinte, Button=botao))
+class OuvinteT:
+    atual = None
+    def __init__(self, on_press, on_release): self.p, self.r = on_press, on_release; OuvinteT.atual = self
+    def start(self): pass
+    def stop(self): pass
+T = types.SimpleNamespace(char="t")
+sys.modules["pynput"] = types.SimpleNamespace(mouse=types.SimpleNamespace(Listener=Ouvinte, Button=botao),
+                                              keyboard=types.SimpleNamespace(Listener=OuvinteT))
 sys.modules["pynput.mouse"] = sys.modules["pynput"].mouse
 estado = {"fase": "espera", "desde": time.perf_counter(), "n": 0}
 def olhar_ensino(ctx):
     agora = time.perf_counter(); dt = agora - estado["desde"]
-    if estado["fase"] == "espera" and dt > 2.5:
+    if estado["fase"] == "espera" and estado.get("t") == "solta-agendado" and dt >= 0.6:
+        OuvinteT.atual.p(T); OuvinteT.atual.p(T); estado["t"] = "preso"      # 2x = repetição do Windows
+    if estado["fase"] == "espera" and estado.get("t") == "preso" and dt >= 3.8:
+        OuvinteT.atual.r(T); estado["t"] = None
+    if estado["fase"] == "espera" and dt > 9.5:
         estado.update(fase="aviso", desde=agora)
         # a pessoa aperta 0,25 s depois e segura 2,5 s (em outra "thread": aqui marcamos a hora)
         Ouvinte.atual.cb(0, 0, "R", True)                    # botão direito: ignora
@@ -81,7 +92,7 @@ def olhar_ensino(ctx):
             estado.update(fase="medidor", desde=agora)
         return {"aviso": estado["fase"] == "aviso", "medidor": estado["fase"] == "medidor", "centro": None}
     if estado["fase"] == "medidor":
-        if dt > 0.5: estado.update(fase="espera", desde=agora)
+        if dt > 0.5: estado.update(fase="espera", desde=agora, t="solta-agendado")
         return {"aviso": False, "medidor": dt <= 0.5, "centro": None}
     return {"aviso": False, "medidor": False, "centro": None}
 t.olhar = olhar_ensino
@@ -93,6 +104,11 @@ except Parado as e:
     msg = e.texto
 dados = tf.ler_dados(t.id)
 padrao = dados.get("fisgada", {}).get("padrao")
+print("   coleta:", dados.get("coleta", {}).get("tipo"), dados.get("coleta", {}).get("espera"), dados.get("coleta", {}).get("segura"))
+c_ = dados.get("coleta") or {}
+confere("ensinar: coleta = segurar T ~3,2 s, ~0,6 s depois do medidor sumir",
+        c_.get("tipo") == "t" and abs(c_["segura"] - 3.2) < 0.25 and abs(c_["espera"] - 0.6) < 0.25
+        and dados["ajustes"].get("coleta") == "ensinado")
 print("   aviso:", msg); print("   aprendido:", padrao)
 confere("ensinar: 3 amostras, espera ~0,25 s e segura ~2,5 s",
         padrao and len(padrao) == 1 and abs(padrao[0][0] - 0.25) < 0.1 and abs(padrao[0][1] - 2.5) < 0.15
@@ -104,5 +120,12 @@ c = Ctx({"fisgar": "ensinado"}, medidor_em=None); t2.fisgar(c, {})
 ap = [a for a in c.acoes if a[0] in ("apertar", "soltar")]
 confere("como ensinei: repete (aperta ~0,2 s, solta ~2,7 s)",
         len(ap) == 2 and abs(ap[0][1] - 0.25) <= 0.15 and abs(ap[1][1] - 2.75) <= 0.2)
+# coleta: segurar o clique / como ensinei
+c = Ctx({"coleta": "clique", "segundos_t": "3"}); c.segurar = lambda sec: c.acoes.append(("segurar", sec))
+t2.coletar(c); confere("coleta 'Segurar o clique' 3 s", ("segurar", 3.0) in c.acoes)
+c = Ctx({"coleta": "ensinado", "segundos_t": "3"}); c.segurar_tecla = lambda k, sec: c.acoes.append((k, round(sec, 1)))
+t2.coletar(c); confere("coleta 'Como ensinei' = T por ~3,5 s", any(a[0] == "t" and 3.2 <= a[1] <= 3.8 for a in c.acoes))
+c = Ctx({"coleta": "t", "segundos_t": "3"}); c.segurar_tecla = lambda k, sec: c.acoes.append((k, sec))
+t2.coletar(c); confere("coleta 'Segurar T' continua igual (T 3 s)", c.acoes == [("t", 3.0)])
 print("TUDO OK" if ok else "ALGO FALHOU")
 sys.exit(0 if ok else 1)
