@@ -221,6 +221,20 @@ class Leitor:
             return "C"
         return None
 
+    def brilhos(self, img, opcoes):
+        """Quão clara está cada escolha (média do canal mais escuro na faixa da pílula).
+        Vídeo do arthur (06/12): com o mouse em cima a pílula clareia AOS POUCOS (cinza ->
+        cinza claro -> branca em ~0,3 s). Comparar com o brilho de antes mostra qual escolha
+        o mouse pegou já no começo, antes de ficar toda branca."""
+        e = self.e
+        xs = range(self._x(250), min(self.w - 1, self._x(335)), max(1, int(3 * e)))
+        saida = []
+        for _, y in opcoes:
+            ys = range(max(0, int(y - 9 * e)), min(self.h, int(y + 9 * e) + 1), max(1, int(2 * e)))
+            v = [min(img.pixel(x, yy)) for yy in ys for x in xs]
+            saida.append(sum(v) / len(v) if v else 0)
+        return saida
+
     def pilula_branca(self, img):
         """y do centro da escolha que está BRANCA (o mouse está em cima dela), ou None.
         O arthur (05/12): "quando a fala fica branca ela consegue ser clicada"."""
