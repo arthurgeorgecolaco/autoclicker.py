@@ -82,11 +82,104 @@ def _cursor():
         return None
 
 
+def _win():
+    import sys
+    return sys.platform == "win32"
+
+
+def ligar_dpi():
+    """Solução 2 (06/12): o programa enxerga a tela em pixels REAIS, mesmo com a escala do
+    Windows em 125%/150%. Assim a foto e o mouse usam a mesma medida."""
+    if not _win():
+        return
+    import ctypes
+    try:   # Windows 10+: por monitor (v2)
+        ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+    except Exception:
+        pass
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except Exception:
+        pass
+
+
+def escala_do_windows():
+    """Escala do Windows em % (100, 125, 150...), ou None."""
+    if not _win():
+        return None
+    try:
+        import ctypes
+        return round(ctypes.windll.user32.GetDpiForSystem() * 100 / 96)
+    except Exception:
+        return None
+
+
+def _mover_relativo(dx, dy):
+    """Solução 1 (06/12): move como um MOUSE DE VERDADE (evento de movimento relativo do
+    Windows, o mesmo que um mouse físico manda), em vez de teletransportar o cursor."""
+    import ctypes
+    from ctypes import wintypes
+
+    class MOUSEINPUT(ctypes.Structure):
+        _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG), ("mouseData", wintypes.DWORD),
+                    ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD),
+                    ("dwExtraInfo", ctypes.POINTER(ctypes.c_ulong))]
+
+    class INPUT(ctypes.Structure):
+        class _U(ctypes.Union):
+            _fields_ = [("mi", MOUSEINPUT), ("pad", ctypes.c_byte * 32)]
+        _anonymous_ = ("u",)
+        _fields_ = [("type", wintypes.DWORD), ("u", _U)]
+
+    inp = INPUT()
+    inp.type = 0                      # INPUT_MOUSE
+    inp.mi = MOUSEINPUT(int(dx), int(dy), 0, 0x0001, 0, None)   # MOUSEEVENTF_MOVE
+    ctypes.windll.user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+
+
+def mexer(ctx, dx, dy):
+    """Anda (dx, dy) px de verdade. No Windows confere onde o cursor parou (a "precisão do
+    ponteiro" do Windows pode aumentar/diminuir o passo) e completa o que faltou."""
+    if not _win():
+        ctx.ex.mouse.move(dx, dy)
+        return
+    c = _cursor()
+    if c is None:
+        _mover_relativo(dx, dy)
+        return
+    alvo = (c[0] + dx, c[1] + dy)
+    _ir_relativo(ctx, *alvo)
+
+
+def _ir_relativo(ctx, x, y):
+    for _ in range(150):
+        c = _cursor()
+        if c is None:
+            return
+        dx, dy = x - c[0], y - c[1]
+        if dx == 0 and dy == 0:
+            return
+        dist = max(abs(dx), abs(dy))
+        lim = 30 if dist > 120 else 10 if dist > 20 else 3   # longe: rápido; perto: devagar
+        _mover_relativo(max(-lim, min(lim, dx)), max(-lim, min(lim, dy)))
+        time.sleep(0.005)
+    try:   # não chegou (mouse muito acelerado): completa do jeito antigo
+        ctx.ex.mouse.position = (int(x), int(y))
+    except Exception:
+        pass
+
+
 def levar_mouse(ctx, x, y):
-    """Leva o mouse ATÉ (x, y) em passinhos (o Roblox só "vê" o mouse em cima de um botão
-    quando o mouse anda de verdade) e balança 1 px no fim."""
-    m = ctx.ex.mouse
+    """Leva o mouse ATÉ (x, y) andando de verdade (o Roblox só "vê" o mouse em cima de um
+    botão quando o mouse anda como um mouse físico) e balança 1 px no fim."""
     x, y = int(x), int(y)
+    if _win() and _cursor() is not None:
+        _ir_relativo(ctx, x, y)
+        mexer(ctx, 1, 0)
+        ctx.esperar(0.03)
+        mexer(ctx, -1, 0)
+        return
+    m = ctx.ex.mouse
     try:
         ax, ay = (int(v) for v in m.position)
     except Exception:
@@ -101,10 +194,9 @@ def levar_mouse(ctx, x, y):
 
 
 def balancar(ctx):
-    m = ctx.ex.mouse
-    m.move(0, 1)
+    mexer(ctx, 0, 1)
     ctx.esperar(0.03)
-    m.move(0, -1)
+    mexer(ctx, 0, -1)
 
 
 def clique_seco(ctx):
@@ -163,6 +255,31 @@ class MissaoDeEntrega(Tarefa):
         i = max(range(len(difs)), key=lambda j: difs[j])
         return (i if difs[i] >= 20 else None), difs[i], img, leitor
 
+    def esperar_menu_parado(self, ctx, opcoes, tempo=3.0):
+        """True quando o menu ficou igual (mesmas escolhas, mesmo texto) em 3 fotos seguidas,
+        ~0,5 s, e sem o ▼ de fala sendo escrita. False se mudou de tamanho ou fechou."""
+        fim = time.perf_counter() + tempo
+        ultimo, iguais = None, 0
+        while time.perf_counter() < fim:
+            img, leitor, _, _ = self.olhar(ctx)
+            agora = leitor.opcoes(img)
+            if len(agora) != len(opcoes):
+                if not agora and leitor.pilula_branca(img) is None:
+                    return False
+                ctx.esperar(0.15)
+                continue
+            marca = (tuple(y for _, y in agora), tuple(leitor.larguras(img, agora)))
+            if ultimo and marca[0] == ultimo[0] and all(
+                    abs(a - b) <= 4 for a, b in zip(marca[1], ultimo[1])):
+                iguais += 1
+                if iguais >= 2:
+                    return True
+            else:
+                iguais = 0
+            ultimo = marca
+            ctx.esperar(0.2)
+        return ultimo is not None
+
     def clicar_escolha(self, ctx, x0, y0, opcoes, k, menu=None):
         """Passa o mouse na escolha k e só clica com ELA branca, como no vídeo do arthur
         (06/12): o mouse entra na escolha, ela clareia aos poucos (~0,3 s) até ficar branca,
@@ -176,6 +293,12 @@ class MissaoDeEntrega(Tarefa):
         x = x0 + alvo_x
         if ctx.ex.ponto_sobre_app((x, y0 + opcoes[k][1])):
             ctx.parar_com_aviso("A conversa fica embaixo do AutoClicker. Mova o app para o lado.")
+
+        # Solução 4 (06/12): só mira com o menu PARADO (texto acabou de ser escrito e as
+        # escolhas iguais por ~0,5 s); antes disso o jogo pode ainda não aceitar o clique.
+        if not self.esperar_menu_parado(ctx, opcoes):
+            ctx.registrar("O menu não parou quieto (mudou ou fechou): não cliquei.")
+            return False
 
         for volta in range(3):
             ctx.aguardar_jogo()
@@ -192,15 +315,15 @@ class MissaoDeEntrega(Tarefa):
             # 1) entra direto na escolha (com o desvio aprendido) e espera clarear
             levar_mouse(ctx, x, my)
             achou = None
-            for _ in range(5):
-                ctx.esperar(0.08)
+            for _ in range(8):                   # erro 3: dá ~0,8 s para começar a clarear
+                ctx.esperar(0.1)
                 achou, _, img, leitor = self._clareou(ctx, opcoes, base)
                 if achou is not None:
                     break
             if achou is not None and achou != k:
                 # pegou a vizinha: anda a diferença e confere de novo
                 ctx.registrar(f"Clareou a escolha {achou + 1} em vez da {k + 1}: ajustando.")
-                ctx.ex.mouse.move(0, (k - achou) * passo)
+                mexer(ctx, 0, (k - achou) * passo)
                 my += (k - achou) * passo
                 achou = None
                 for _ in range(5):
@@ -216,17 +339,17 @@ class MissaoDeEntrega(Tarefa):
                 fundo = y0 + opcoes[-1][1] + 2 * passo
                 vistas = []
                 while my <= fundo:
-                    ctx.esperar(0.06)
+                    ctx.esperar(0.12)                # erro 3: devagar, dá tempo de clarear
                     achou, _, img, leitor = self._clareou(ctx, opcoes, base)
                     if achou is not None:
                         vistas.append(achou + 1)
                     if achou == k:
                         d = max(2, int(passo * 0.35))   # da borda até perto do meio
-                        ctx.ex.mouse.move(0, d)
+                        mexer(ctx, 0, d)
                         my += d
                         break
                     d = max(2, passo // 7)
-                    ctx.ex.mouse.move(0, d)              # anda de verdade
+                    mexer(ctx, 0, d)                     # anda de verdade
                     my += d
                 if achou != k:
                     ctx.registrar(f"Descendo pela coluna a escolha {k + 1} não clareou "
@@ -252,7 +375,13 @@ class MissaoDeEntrega(Tarefa):
                 ctx.registrar("O menu mudou enquanto eu mirava: não cliquei.")
                 return False
             dedo = esperar_dedo(ctx, antes, 0.4)
-            ctx.esperar(0.35)                      # o arthur segura um pouco antes de clicar
+            # erro 3: no vídeo o arthur segura 0,7 a 2,6 s com ela branca antes de clicar
+            ctx.esperar(0.6)
+            img, leitor, _, _ = self.olhar(ctx)
+            b = leitor.pilula_branca(img)
+            if b is None or abs(b - opcoes[k][1]) > 0.4 * passo:
+                ctx.registrar(f"A escolha {k + 1} apagou antes do clique: tentando de novo.")
+                continue
             self._desvio_y = my - (y0 + opcoes[k][1])
             w1 = leitor.larguras(img, opcoes[:1])[0]
             for clique in range(3):
@@ -364,6 +493,8 @@ class MissaoDeEntrega(Tarefa):
         Menu C ("And bigger than that? / Lv 60") = 2ª."""
         if len(opcoes) == 2:
             return 0
+        if conversa.get("caixa") == "manual":
+            return "mao"
         lv45 = conversa.get("caixa") == "lv45"
         return {"A": 1, "B": 1 if lv45 else 0, "C": 1}.get(menu)
 
@@ -380,7 +511,7 @@ class MissaoDeEntrega(Tarefa):
                 img2, leitor2, _, _ = self.olhar(ctx)
                 largura = max(leitor.largura_nome_missao(img, ok),
                               leitor2.largura_nome_missao(img2, ok))
-                caixa = conversa.get("caixa")      # só o Runo tem; o Akio nunca recusa
+                caixa = conversa.get("caixa")      # só o Runo tem; Akio e "manual" nunca recusam
                 errada = ((caixa == "lv60" and largura >= 120)
                           or (caixa == "lv45" and 0 < largura < 120))
                 if errada:
@@ -408,6 +539,17 @@ class MissaoDeEntrega(Tarefa):
                 img, leitor, x0, y0 = self.olhar(ctx)
                 menu = leitor.qual_menu(img, opcoes) if len(opcoes) == 3 else None
                 k = self.escolher(opcoes, conversa, menu)
+                if k == "mao":
+                    # solução 10: a pessoa aceita a missão na mão; o macro só espera
+                    if not conversa.get("avisou_mao"):
+                        ctx.registrar("Menu de escolher missão: esperando você aceitar a "
+                                      "The Good Catch na mão (modo 'aceito na mão').")
+                        conversa["avisou_mao"] = True
+                    ctx.status("ACEITE A MISSÃO NA MÃO (The Good Catch). Eu continuo depois.")
+                    conversa["parado_mao"] = time.perf_counter()
+                    ctx.esperar(0.5)
+                    return True
+                conversa["avisou_mao"] = False
                 if k is None or k >= len(opcoes):
                     ctx.registrar(f"Menu de {len(opcoes)} escolhas que não reconheci "
                                   f"(larguras {leitor.larguras(img, opcoes)}): olhando de novo.")
@@ -440,7 +582,10 @@ class MissaoDeEntrega(Tarefa):
         conversa = {"menus3": 0, "entregas": 0, "caixa": aj.get("caixa", "lv60")}
         tentativas_t = 0
         parado_desde = None       # conversa aberta sem nada para clicar desde quando
-        ctx.registrar(f"{self.nome}: começou (segurar T {segurar:.1f} s, até {max_t} vezes).")
+        ligar_dpi()
+        esc = escala_do_windows()
+        ctx.registrar(f"{self.nome}: começou (segurar T {segurar:.1f} s, até {max_t} vezes, "
+                      f"missão {conversa['caixa']}, escala do Windows {esc or '?'}%).")
         while True:
             ctx.aguardar_jogo()
             img, leitor, x0, y0 = self.olhar(ctx)
@@ -493,20 +638,23 @@ class MissaoRuno(MissaoDeEntrega):
                  "Fique parado entre o Runo e a caixa (Fish Crate).")
     recomendado = {
         "segurar_t": ("8", "Segura T até a caixa encher (solta sozinho quando o Runo começa a falar)."),
-        "caixa": ("lv60", "A caixa grande (Lv 60) é a do vídeo."),
+        "caixa": ("manual", "Aceite a The Good Catch na mão uma vez; ele repete com o ✓."),
         "so_no_jogo": (True, "Não aperta nada se outra janela estiver na frente."),
     }
     dicas = [
         "Pare o personagem entre o Angler Runo e a caixa (Fish Crate), como no vídeo.",
         "Tenha os peixes no inventário: 3 OuwFish, 3 Sea Horse, 3 Coral, 3 OuwFwesh, "
         "1 Clown Fish e 1 Zebra Fish por missão.",
-        "Pode começar com a missão já aceita ou sem ela: ele aceita sozinho.",
+        "Aceite a The Good Catch (Lv 60) na mão uma vez; depois ele repete sozinho com o ✓. "
+        "(Ou escolha em 'Qual missão aceitar' para ele mesmo escolher nos menus.)",
         "Chat fechado (o T iria para o chat).",
         "Não mexa no mouse: ele clica nas escolhas da conversa.",
     ]
     parametros = [
-        {"id": "caixa", "nome": "Qual missão aceitar", "tipo": "escolha", "padrao": "lv60",
-         "opcoes": [("lv60", "The Good Catch (Lv 60)"), ("lv45", "Ill fill your crates (Lv 45)")]},
+        {"id": "caixa", "nome": "Qual missão aceitar", "tipo": "escolha", "padrao": "manual",
+         "opcoes": [("manual", "A que eu aceitei na mão (mais seguro)"),
+                    ("lv60", "The Good Catch (Lv 60), ele escolhe"),
+                    ("lv45", "Ill fill your crates (Lv 45), ele escolhe")]},
         {"id": "segurar_t", "nome": "Segurar T por até", "tipo": "escolha", "padrao": "8",
          "opcoes": [(v, f"{v} s") for v in ("3", "5", "8", "10", "15")]},
         {"id": "max_t", "nome": "Parar se a conversa não abrir em", "tipo": "escolha",
