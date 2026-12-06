@@ -170,6 +170,7 @@ def janela_do_jogo(titulo="Roblox"):
 
 import visao
 from tarefas import ARQUIVO_REGISTRO, Parado, Tarefa
+import tarefas as _tf
 
 # cores medidas nos vídeos (R, G, B) e tolerância
 VERDE = (103, 255, 14), 40          # arco do medidor
@@ -282,6 +283,10 @@ CLIQUES_POR_SEGUNDO = 10
 # (noite de 30/11: pegava 88% às 16h30 e 0% depois das 23h, sempre do mesmo jeito)
 CLIQUES_NO_AVISO = 3                # cliques no "!" se o jogo não começar o minijogo
 TOQUE_AVISO = 0.08                  # clique no "!" um pouco mais longo (o de 0,03 s às vezes falhava)
+# v48: "Fisgar o peixe" (pedido do arthur 06/12: ensinar a pegada no clique, segurando ~3 s)
+ENSINAR_AMOSTRAS = 3                # fisgadas que deram certo para o programa aprender
+ENSINAR_ESPERA_AVISO = 180          # s esperando o "!" no modo Ensinar antes de desistir
+FISGAR_MAX = 8.0                    # nunca segura mais que isso no "!" (s)
 FUGAS_PARA_TROCAR = 5               # fugas seguidas: troca na hora (ícone -> antigo -> clicar rápido)
 CLIQUES_POR_PEIXES = 30             # depois de cair no "clicar rápido", volta a testar os outros
 #                                     (30 peixes; se cair de novo, 60, 120... até 240)
@@ -352,6 +357,13 @@ class PescarProjectSlayers(Tarefa):
     alvos = []
     sem_alvos = ("Nada para ensinar: ele acha o \"!\" e o medidor sozinho. "
                  "Deixe o Roblox em tela cheia e a água limpa à frente.")
+    # v48: coisas que a pessoa ensina JOGANDO (a aba Tarefas mostra um botão para cada uma)
+    ensinos = [
+        {"id": "fisgada", "nome": "Fisgar o peixe (clique no \"!\")",
+         "dica": (f"Aperte Ensinar e pesque você mesmo {ENSINAR_AMOSTRAS} peixes. Quando aparecer o "
+                  "\"!\", clique/segure do jeito certo. O programa só olha (não clica) e aprende "
+                  "quanto tempo esperar e segurar. Esc cancela.")},
+    ]
 
     recomendado = {
         "puxar": ("segurar", "Puxa como o Astro Macro (meio do verde) e aprende sozinho o melhor jeito.",
@@ -383,6 +395,10 @@ class PescarProjectSlayers(Tarefa):
          "opcoes": [("0", "Já está")] + [(str(n), str(n)) for n in range(1, 10)]},
         {"id": "puxar", "nome": "No verde", "tipo": "escolha", "padrao": "segurar",
          "opcoes": [("segurar", "Automático (jeito Astro + jeito antigo)"), ("cliques", "Clicar rápido")]},
+        {"id": "fisgar", "nome": "Fisgar no \"!\"", "tipo": "escolha", "padrao": "rapido",
+         "opcoes": [("rapido", "Clique rápido"), ("segurar", "Segurar"), ("ensinado", "Como ensinei")]},
+        {"id": "fisgar_segundos", "nome": "Fisgar: segurar por", "tipo": "escolha", "padrao": "3",
+         "opcoes": [(str(n), f"{n} s") for n in (1, 2, 3, 4, 5)]},
         {"id": "lancar", "nome": "Lançar a vara", "tipo": "escolha", "padrao": "clique",
          "opcoes": [("clique", "Clique"), ("segurar", "Segurar 1 s")]},
         {"id": "espera_max", "nome": "Espera máxima pelo \"!\"", "tipo": "escolha",
@@ -404,6 +420,8 @@ class PescarProjectSlayers(Tarefa):
         """v46: com "Desligar o PC se a pesca parar sozinha" ligado, quando a pesca para por conta
         própria (Roblox desconectou, sem mordida, vara não entra, erro) o Windows desliga em
         TEMPO_DESLIGAR s. Esc / botão Parar / limite de tempo NÃO desligam."""
+        if ctx.ajustes.get("_ensinar") == "fisgada":
+            return self.ensinar_fisgada(ctx)        # v48: só olha a pessoa pescar (nunca desliga o PC)
         try:
             self._executar(ctx)
         except Parado as e:
@@ -558,7 +576,8 @@ class PescarProjectSlayers(Tarefa):
         if not achou["medidor"]:
             ctx.status("Peixe! Clicando…")
             for tentativa in range(CLIQUES_NO_AVISO):
-                ctx.segurar(TOQUE_AVISO)
+                if self.fisgar(ctx, achou):
+                    break                       # o medidor apareceu enquanto segurava
                 if ctx.esperar_ate(lambda: achou.update(self.olhar(ctx)) or achou["medidor"],
                                    1.0, intervalo=0.03):
                     break
@@ -606,6 +625,166 @@ class PescarProjectSlayers(Tarefa):
         ctx.status("Peixe pego! Lançando de novo…")
         ctx.esperar(0.3 if aj.get("coleta") == "guardar" else PAUSA_ENTRE_PESCAS)
         return 0
+
+    # ------------------------------------------------------------ v48: fisgar
+    def fisgada_ensinada(self):
+        """[(começo, duração), ...] em segundos depois do "!", do jeito que a pessoa ensinou."""
+        try:
+            padrao = _tf.ler_dados(self.id).get("fisgada", {}).get("padrao") or []
+            return [(max(0.0, float(i)), min(FISGAR_MAX, max(0.03, float(d)))) for i, d in padrao][:6]
+        except Exception:
+            return []
+
+    def fisgar(self, ctx, achou):
+        """Clique no "!" para fisgar. "Clique rápido" = o de sempre (toque de TOQUE_AVISO).
+        "Segurar" = segura o botão N s. "Como ensinei" = repete os cliques gravados no Ensinar.
+        Se o medidor aparece enquanto segura, para na hora e devolve True com o botão AINDA
+        apertado (o minijogo começa segurando, então não há solta-e-aperta à toa)."""
+        aj = ctx.ajustes
+        modo = aj.get("fisgar", "rapido")
+        if modo == "segurar":
+            padrao = [(0.0, min(FISGAR_MAX, float(aj.get("fisgar_segundos", "3"))))]
+        elif modo == "ensinado":
+            padrao = self.fisgada_ensinada()
+            if not padrao and not getattr(self, "_avisou_sem_fisgada", False):
+                self._avisou_sem_fisgada = True
+                ctx.registrar("Fisgar \"Como ensinei\", mas nada foi ensinado ainda: usando o clique rápido.")
+        else:
+            padrao = []
+        if not padrao:
+            ctx.segurar(TOQUE_AVISO)
+            return False
+        t0 = time.perf_counter()
+        for comeco, duracao in padrao:
+            while time.perf_counter() < t0 + comeco:
+                achou.update(self.olhar(ctx))
+                if achou["medidor"]:
+                    return True
+                ctx.esperar(0.02)
+            ctx.status(f"Peixe! Fisgando (segurando {duracao:.1f} s)…")
+            ctx.apertar()
+            fim = time.perf_counter() + duracao
+            while time.perf_counter() < fim:
+                achou.update(self.olhar(ctx))
+                if achou["medidor"]:
+                    return True
+                ctx.esperar(0.02)
+            ctx.soltar()
+        return False
+
+    def ensinar_fisgada(self, ctx):
+        """Modo Ensinar: a pessoa pesca sozinha e o programa NÃO clica. Ele vê o "!" na tela e
+        ouve o botão esquerdo do mouse: anota quanto tempo depois do "!" cada clique começou e
+        quanto durou, até o medidor aparecer. Com ENSINAR_AMOSTRAS fisgadas que deram certo,
+        guarda o jeito médio e passa "Fisgar no !" para "Como ensinei"."""
+        from pynput import mouse as _mouse
+        self.medir_tela(ctx)
+        eventos = []                                  # (hora, apertou?)
+        def ao_clicar(x, y, botao, apertou):
+            if botao == _mouse.Button.left:
+                eventos.append((time.perf_counter(), bool(apertou)))
+        ouvinte = _mouse.Listener(on_click=ao_clicar)
+        ouvinte.start()
+        amostras, falhou = [], 0
+        ctx.registrar("ENSINAR fisgada: pesque você mesmo; o programa só olha.")
+        try:
+            while len(amostras) < ENSINAR_AMOSTRAS:
+                n = len(amostras)
+                achou = {}
+                if not ctx.esperar_ate(lambda: achou.update(self.olhar(ctx)) or achou.get("aviso"),
+                                       ENSINAR_ESPERA_AVISO, intervalo=0.03,
+                                       status=f"ENSINAR {n}/{ENSINAR_AMOSTRAS}: lance a vara. Quando "
+                                              f"aparecer o \"!\", fisgue do seu jeito."):
+                    ctx.parar_com_aviso("Ensinar: não vi nenhum \"!\" em 3 min. Fique na beira da água, "
+                                        "lance a vara e tente de novo.")
+                t_aviso = time.perf_counter()
+                ctx.status(f"ENSINAR {n}/{ENSINAR_AMOSTRAS}: vi o \"!\". Fisgue!")
+                medidor_em = None
+                while time.perf_counter() - t_aviso < 10:
+                    if self.olhar(ctx)["medidor"]:
+                        medidor_em = time.perf_counter()
+                        break
+                    ctx.esperar(0.02)
+                corte = medidor_em or time.perf_counter()
+                cliques, apertou_em = [], None
+                for t, apertou in list(eventos):
+                    if t < t_aviso - 0.3 or t > corte:
+                        continue
+                    if apertou:
+                        apertou_em = t
+                    elif apertou_em is not None:
+                        cliques.append((apertou_em, t))
+                        apertou_em = None
+                if apertou_em is not None:            # ainda segurando quando o medidor veio
+                    cliques.append((apertou_em, corte))
+                del eventos[:]
+                texto = ", ".join(f"{max(0, a - t_aviso):.2f} s +{b - a:.2f} s" for a, b in cliques)
+                if medidor_em and cliques:
+                    amostras.append([[round(max(0.0, a - t_aviso), 2), round(b - a, 2)] for a, b in cliques])
+                    falhou = 0
+                    ctx.registrar(f"ENSINAR fisgada {len(amostras)}: deu certo. Cliques: {texto}; "
+                                  f"medidor {medidor_em - t_aviso:.2f} s depois do \"!\".")
+                    ctx.status(f"ENSINAR {len(amostras)}/{ENSINAR_AMOSTRAS}: anotado! Termine o peixe.")
+                else:
+                    falhou += 1
+                    ctx.registrar(f"ENSINAR: essa não valeu ({'sem clique' if not cliques else 'o medidor não veio'}"
+                                  f"{': ' + texto if texto else ''}).")
+                    ctx.status("ENSINAR: essa não valeu. Lance de novo.")
+                    if falhou >= 10:
+                        ctx.parar_com_aviso("Ensinar: 10 fisgadas seguidas sem o medidor aparecer. "
+                                            "Confira se o \"!\" aparece na tela e tente de novo.")
+                # espera o minijogo acabar (o medidor sumir por 1,5 s) antes da próxima
+                sumiu, fim = None, time.perf_counter() + 90
+                while time.perf_counter() < fim:
+                    if self.olhar(ctx)["medidor"]:
+                        sumiu = None
+                    else:
+                        sumiu = sumiu or time.perf_counter()
+                        if time.perf_counter() - sumiu > 1.5 or (time.perf_counter() - sumiu > 0.5
+                                                                 and self.olhar(ctx)["aviso"]):
+                            break
+                    ctx.esperar(0.1)
+                del eventos[:]
+        finally:
+            ouvinte.stop()
+        padrao = self.media_fisgadas(amostras)
+        dados = _tf.ler_dados(self.id)
+        dados["fisgada"] = {"padrao": padrao, "amostras": amostras,
+                            "quando": datetime.now().strftime("%d/%m/%Y %H:%M")}
+        dados["ajustes"]["fisgar"] = "ensinado"
+        _tf.salvar_dados(self.id, dados)
+        ctx.registrar(f"ENSINAR fisgada: aprendi {self.texto_fisgada(padrao)}.")
+        ctx.parar_com_aviso(f"Aprendi sua fisgada: {self.texto_fisgada(padrao)}. \"Fisgar no !\" "
+                            "ficou em \"Como ensinei\". Aperte Iniciar para pescar.")
+
+    @staticmethod
+    def media_fisgadas(amostras):
+        """Junta as fisgadas: fica com as que têm o número de cliques mais comum e tira a
+        mediana de cada começo e duração (uma fisgada estranha não estraga o resto)."""
+        if not amostras:
+            return []
+        qtd = max(set(len(a) for a in amostras), key=lambda q: (sum(len(a) == q for a in amostras), -q))
+        iguais = [a for a in amostras if len(a) == qtd]
+        def mediana(v):
+            v = sorted(v)
+            m = len(v) // 2
+            return v[m] if len(v) % 2 else (v[m - 1] + v[m]) / 2
+        return [[round(mediana([a[i][0] for a in iguais]), 2), round(mediana([a[i][1] for a in iguais]), 2)]
+                for i in range(qtd)]
+
+    def resumo_ensino(self, eid, dados):
+        """Linha mostrada na aba Tarefas embaixo de "Fisgar o peixe" depois de ensinado."""
+        f = dados.get(eid) or {}
+        return f"Aprendido{' em ' + f['quando'] if f.get('quando') else ''}: {self.texto_fisgada(f.get('padrao'))}."
+
+    @staticmethod
+    def texto_fisgada(padrao):
+        if not padrao:
+            return "nada"
+        partes = [f"espera {i:.1f} s e segura {d:.1f} s".replace(".", ",") for i, d in padrao]
+        if len(partes) == 1:
+            return partes[0]
+        return f"{len(partes)} cliques (" + "; ".join(partes) + ")"
 
     def coletar(self, ctx):
         """Coleta o peixe: segurando T, ou guardando a vara (o jogo coleta sozinho) e

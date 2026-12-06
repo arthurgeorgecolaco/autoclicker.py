@@ -1618,7 +1618,14 @@ class App:
         # tudo sozinha. O quadro continua existindo, só não aparece.
         self.quadro_alvos = tk.Frame(pagina, bg=COR["fundo"])
 
+        # v48 (pedido do arthur, 06/12): "Ensinar jogando": a pessoa joga e o programa só olha
+        # e aprende (ex.: a fisgada no "!" da pesca). Só aparece se a tarefa tiver ensinos.
+        self.secao_ensinos = self._secao(pagina, "Ensinar jogando")
+        self.quadro_ensinos = tk.Frame(self.secao_ensinos, bg=COR["fundo"])
+        self.quadro_ensinos.pack(fill="x")
+
         s = self._secao(pagina, "Ajustes", ultimo=True)
+        self.secao_ajustes = s
         self.quadro_ajustes = tk.Frame(s, bg=COR["fundo"])
         self.quadro_ajustes.pack(fill="x")
 
@@ -1669,7 +1676,7 @@ class App:
             if w in self.controles:
                 self.controles.remove(w)
         self._controles_tarefa = []
-        for quadro in (self.quadro_alvos, self.quadro_ajustes):
+        for quadro in (self.quadro_alvos, self.quadro_ensinos, self.quadro_ajustes):
             for filho in quadro.winfo_children():
                 filho.destroy()
 
@@ -1707,6 +1714,28 @@ class App:
                                  cor="verde", tamanho=9)
             aviso.config(wraplength=px(440), justify="left")
             aviso.pack(anchor="w", pady=(px(2), px(4)))
+
+        ensinos = getattr(t, "ensinos", [])
+        if ensinos:
+            self.secao_ensinos.pack(fill="x", pady=(0, px(16)), before=self.secao_ajustes)
+        else:
+            self.secao_ensinos.pack_forget()
+        for i, en in enumerate(ensinos):
+            linha = self._linha(self.quadro_ensinos, en["nome"], separador=i < len(ensinos) - 1)
+            feito = en["id"] in dados
+            b = Botao(linha, "Refazer" if feito else "Ensinar",
+                      lambda eid=en["id"]: self._iniciar_tarefa(ensinar=eid),
+                      estilo="secundario" if feito else "primario", tamanho=9, padx=12, pady=5)
+            b.pack(side="right")
+            self.controles.append(b)
+            self._rotulo(linha, "✓ ensinado" if feito else "não ensinado",
+                         cor="verde" if feito else "suave", tamanho=9).pack(side="right", padx=(0, px(10)))
+            texto_dica = en.get("dica", "")
+            if feito and hasattr(t, "resumo_ensino"):
+                texto_dica = t.resumo_ensino(en["id"], dados) + "  " + texto_dica
+            dica = self._rotulo(self.quadro_ensinos, texto_dica, cor="fraco", tamanho=8)
+            dica.config(wraplength=px(440), justify="left")
+            dica.pack(anchor="w", pady=(0, px(4)))
 
         for i, p in enumerate(t.parametros):
             linha = self._linha(self.quadro_ajustes, p["nome"], separador=i < len(t.parametros) - 1)
@@ -1804,7 +1833,7 @@ class App:
         else:
             self._mensagem(f"“{alvo['nome']}” ensinado: cor RGB {r}, {g}, {b}.", "ok", 8)
 
-    def _iniciar_tarefa(self):
+    def _iniciar_tarefa(self, ensinar=None):
         t = self._tarefa_escolhida()
         if not t:
             self._mensagem("Escolha uma tarefa na lista.", "erro")
@@ -1816,6 +1845,7 @@ class App:
             return
         self.trabalho = "tarefa"
         self._tarefa_rodando = t
+        self._ensinar_id = ensinar      # v48: None = tarefa normal
         salvar_config(self.cfg)
         self.root.focus_set()
         self._comecar_contagem(retomar=False)
@@ -2665,8 +2695,11 @@ class App:
 
         if self.trabalho == "tarefa":
             t = self._tarefa_rodando
+            ajustes = self._ajustes_tarefa(t)
+            if getattr(self, "_ensinar_id", None):
+                ajustes["_ensinar"] = self._ensinar_id   # v48: modo Ensinar jogando
             ctx = tf.Contexto(self.executor, t, self._dados_tarefa(t)["alvos"],
-                              self._ajustes_tarefa(t), self.cfg["limite_segundos"])
+                              ajustes, self.cfg["limite_segundos"])
             self.executor.iniciar_tarefa(t, ctx)
             return
         if self.trabalho == "gravacao":
@@ -2802,6 +2835,9 @@ class App:
                 else:
                     texto = f"Concluído! {formatar_milhar(total)} {unidade}."
                 self.parar()
+                if getattr(self, "_ensinar_id", None):
+                    self._ensinar_id = None
+                    self._mostrar_tarefa()     # mostra o que foi ensinado (✓ e o ajuste novo)
                 self._mensagem(texto, "aviso" if ex.motivo == "aviso" else "ok", 12)
             elif ex.cursor_bloqueado:
                 self.lbl_legenda.config(text="O cursor está sobre o AutoClicker. Leve-o até onde quer clicar.",
