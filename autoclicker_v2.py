@@ -2845,6 +2845,11 @@ def main():
             ctypes.windll.shcore.SetProcessDpiAwareness(1)
         except Exception:
             pass
+        try:  # 05/12: já abre com prioridade alta e sem o "modo de economia" do Windows
+            from tarefas.pescar_project_slayers import prioridade_alta
+            prioridade_alta(linha_da_pesca=False)
+        except Exception:
+            pass
     root = tk.Tk()
     ESCALA = max(1.0, root.winfo_fpixels("1i") / 96)
     if "Bahnschrift" in tkfont.families(root):   # fonte de títulos e números (vem no Windows 10/11)

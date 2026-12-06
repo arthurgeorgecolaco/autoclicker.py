@@ -58,33 +58,51 @@ def cursor_na_tela():
     return (p.x, p.y) if _u32.GetCursorPos(ctypes.byref(p)) else None
 
 
-def prioridade_alta():
-    """v45: a pesca perdia velocidade com as horas (03/12: 14,5 -> 5,4 olhadas/s; 04/12 de manhã
-    1 olhada/s) com a FOTO sempre rápida (6 ms): era a análise, que é só conta do Python, ficando
-    sem CPU. Com o Roblox na frente, o Windows trata o AutoClicker como programa de fundo: prioridade
-    normal e "modo de economia" (EcoQoS, núcleos lentos). Aqui: prioridade acima do normal para o
-    processo e a linha da pesca, sem economia de energia, e relógio do Windows de 1 ms (as esperas
-    de 0,02 s viravam ~0,03 s). Devolve o que conseguiu, para o diário."""
+def _k32():
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    H, D = wintypes.HANDLE, wintypes.DWORD
+    k.GetCurrentProcess.restype = H
+    k.GetCurrentProcess.argtypes = []
+    k.GetCurrentThread.restype = H
+    k.GetCurrentThread.argtypes = []
+    k.SetPriorityClass.restype = wintypes.BOOL
+    k.SetPriorityClass.argtypes = [H, D]
+    k.SetThreadPriority.restype = wintypes.BOOL
+    k.SetThreadPriority.argtypes = [H, ctypes.c_int]
+    if hasattr(k, "SetProcessInformation"):
+        k.SetProcessInformation.restype = wintypes.BOOL
+        k.SetProcessInformation.argtypes = [H, ctypes.c_int, ctypes.c_void_p, D]
+    return k
+
+
+def prioridade_alta(linha_da_pesca=True):
+    """v45/v47: prioridade ALTA para o AutoClicker (e a linha da pesca na frente), sem o "modo de
+    economia" do Windows (EcoQoS) e relógio de 1 ms. Chamada ao ABRIR o app e de novo ao começar
+    a pesca. A v45 falhava sem avisar: o "ponteiro" do processo (-1) não cabia no número que o
+    ctypes manda por padrão, dava erro e só o relógio de 1 ms pegava (diário de 05/12). Agora cada
+    passo é tentado separado e com os tipos certos. Devolve o que conseguiu, para o diário."""
     if sys.platform != "win32":
         return "fora do Windows"
     feito = []
     try:
-        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        k32.GetCurrentProcess.restype = wintypes.HANDLE
-        k32.GetCurrentThread.restype = wintypes.HANDLE
+        k32 = _k32()
         proc = k32.GetCurrentProcess()
-        if k32.SetPriorityClass(proc, 0x00008000):            # ABOVE_NORMAL_PRIORITY_CLASS
-            feito.append("prioridade acima do normal")
-        if k32.SetThreadPriority(k32.GetCurrentThread(), 2):  # THREAD_PRIORITY_HIGHEST (dentro do processo)
-            feito.append("linha da pesca na frente")
-
+    except Exception as e:
+        return f"nada ({e})"
+    if k32.SetPriorityClass(proc, 0x00000080):                # HIGH_PRIORITY_CLASS
+        feito.append("prioridade alta")
+    elif k32.SetPriorityClass(proc, 0x00008000):              # ABOVE_NORMAL_PRIORITY_CLASS
+        feito.append("prioridade acima do normal")
+    if linha_da_pesca and k32.SetThreadPriority(k32.GetCurrentThread(), 2):  # THREAD_PRIORITY_HIGHEST
+        feito.append("linha da pesca na frente")
+    try:
         class _Throttle(ctypes.Structure):
             _fields_ = [("Version", wintypes.ULONG), ("ControlMask", wintypes.ULONG),
                         ("StateMask", wintypes.ULONG)]
         # PROCESS_POWER_THROTTLING_EXECUTION_SPEED | IGNORE_TIMER_RESOLUTION, estado 0 = desligado
         st = _Throttle(1, 0x1 | 0x4, 0)
-        fn = getattr(k32, "SetProcessInformation", None)
-        if fn and fn(proc, 4, ctypes.byref(st), ctypes.sizeof(st)):   # 4 = ProcessPowerThrottling
+        if hasattr(k32, "SetProcessInformation") and k32.SetProcessInformation(
+                proc, 4, ctypes.byref(st), ctypes.sizeof(st)):          # 4 = ProcessPowerThrottling
             feito.append("sem modo de economia")
     except Exception:
         pass
@@ -94,6 +112,36 @@ def prioridade_alta():
     except Exception:
         pass
     return ", ".join(feito) or "nada (o Windows não deixou)"
+
+
+def memoria():
+    """v47: (memória do PC em uso em %, memória do AutoClicker em MB), ou None. A lentidão cresce
+    sem parar depois de ~4 h (05/12: CPU por olhada 21 -> 252 ms, a MESMA conta); suspeita: o
+    Roblox vai enchendo a memória e o PC passa a trocar memória com o disco."""
+    if sys.platform != "win32":
+        return None
+    try:
+        class _Mem(ctypes.Structure):
+            _fields_ = [("dwLength", wintypes.DWORD), ("dwMemoryLoad", wintypes.DWORD)] + [
+                (n, ctypes.c_ulonglong) for n in ("tf", "af", "tp", "ap", "tv", "av", "ae")]
+        m = _Mem()
+        m.dwLength = ctypes.sizeof(m)
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)):
+            return None
+
+        class _Pmc(ctypes.Structure):
+            _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD)] + [
+                (n, ctypes.c_size_t) for n in ("pk", "ws", "qppu", "qpu", "qnppu", "qnpu", "pf", "ppf")]
+        pmc = _Pmc()
+        pmc.cb = ctypes.sizeof(pmc)
+        ps = ctypes.WinDLL("psapi")
+        ps.GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD]
+        k = _k32()
+        mb = (pmc.ws / 2 ** 20 if ps.GetProcessMemoryInfo(k.GetCurrentProcess(), ctypes.byref(pmc),
+                                                          pmc.cb) else 0)
+        return int(m.dwMemoryLoad), int(mb)
+    except Exception:
+        return None
 
 
 def janela_do_jogo(titulo="Roblox"):
@@ -934,6 +982,16 @@ class PescarProjectSlayers(Tarefa):
                 return tecla
         return None
 
+    def texto_memoria(self):
+        """v47: memória no resumo do minijogo, no máximo 1 vez por minuto (a leitura é barata)."""
+        agora = time.perf_counter()
+        if agora - getattr(self, "_mem_em", -1e9) < 60:
+            return ""
+        self._mem_em = agora
+        m = memoria()
+        self.mem = m
+        return f", memória do PC {m[0]}% (macro {m[1]} MB)" if m else ""
+
     def conferir_lentidao(self, ctx, por_segundo, ms_foto, ms_cpu=None):
         """v41: na noite de 03/12 o minijogo foi ficando lento (de ~12 para ~2,7 olhadas por
         segundo) e das 06:00 às 08:30 os peixes começaram a fugir. Avisa (vai para o Discord)
@@ -948,6 +1006,9 @@ class PescarProjectSlayers(Tarefa):
             elif ms_cpu is not None and ms_cpu < 0.4 * ms_olhada:
                 onde = (f"o macro quase não está recebendo CPU ({ms_cpu:.0f} ms de conta em "
                         f"{ms_olhada:.0f} ms por olhada): outro programa (Roblox?) está tomando o PC")
+            elif getattr(self, "mem", None) and self.mem[0] >= 90:
+                onde = (f"a memória do PC está quase cheia ({self.mem[0]}%): o Roblox vai enchendo a "
+                        "memória com as horas")
             else:
                 onde = "a análise das fotos está demorando"
             ctx.registrar(f"ALERTA: o macro ficou lento ({por_segundo:.1f} olhadas/s, o normal é "
@@ -1538,7 +1599,8 @@ class PescarProjectSlayers(Tarefa):
                           f"1º aperto valeu {primeiros_valeu}/{primeiros}, ms por olhada: "
                           + " ".join(f"{k} {1000 * v / max(1, olhadas):.0f}" for k, v in tempos.items())
                           + f" resto {1000 * (time.perf_counter() - inicio - tempo_foto - sum(tempos.values())) / max(1, olhadas):.0f}"
-                          + f", CPU {1000 * (_cpu_tempo() - cpu_inicio) / max(1, olhadas):.0f} ms por olhada")
+                          + f", CPU {1000 * (_cpu_tempo() - cpu_inicio) / max(1, olhadas):.0f} ms por olhada"
+                          + self.texto_memoria())
             self.conferir_lentidao(ctx, olhadas / max(0.1, time.perf_counter() - inicio),
                                    1000 * tempo_foto / max(1, olhadas),
                                    1000 * (_cpu_tempo() - cpu_inicio) / max(1, olhadas))
