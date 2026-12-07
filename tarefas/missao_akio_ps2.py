@@ -134,33 +134,51 @@ class MissaoAkio(MissaoDeEntrega):
             ctx.esperar(0.02)
         eventos, presas = [], set()
         inicio = None
+        fim = None
         aviso = time.perf_counter()
-        while True:
-            agora = time.perf_counter()
-            for nome, vk in vks.items():
-                em_baixo = apertada(vk)
-                if em_baixo and nome not in presas:
+        ler(VK_T)
+        ler(0x0D)                                  # zera o "apertou desde a última olhada"
+        try:
+            while True:
+                agora = time.perf_counter()
+                for nome, vk in vks.items():
+                    em_baixo = apertada(vk)
+                    if em_baixo and nome not in presas:
+                        if inicio is None:
+                            inicio = agora
+                            ctx.registrar("Gravação: primeira tecla de andar recebida.")
+                        presas.add(nome)
+                        eventos.append((agora - inicio, nome, True))
+                    elif not em_baixo and nome in presas:
+                        presas.discard(nome)
+                        eventos.append((agora - inicio, nome, False))
+                # T (ou Enter) termina; & 0x8001 pega também um toque rápido entre duas olhadas
+                if (ler(VK_T) & 0x8001) or (ler(0x0D) & 0x8001):
                     if inicio is None:
-                        inicio = agora
-                        ctx.registrar("Gravação: primeira tecla de andar recebida.")
-                    presas.add(nome)
-                    eventos.append((agora - inicio, nome, True))
-                elif not em_baixo and nome in presas:
-                    presas.discard(nome)
-                    eventos.append((agora - inicio, nome, False))
-            if apertada(VK_T):
-                if inicio is None:
-                    ctx.status("Você apertou T antes de andar. Ande com W A S D primeiro.",
+                        ctx.status("Você apertou T antes de andar. Ande com W A S D primeiro.",
+                                   diario=False)
+                    else:
+                        fim = agora
+                        ctx.registrar("Gravação: T recebido, fim do caminho.")
+                        break
+                if agora - aviso > 1:
+                    aviso = agora
+                    seg = 0 if inicio is None else agora - inicio
+                    ctx.status(f"GRAVANDO ({seg:.0f} s, {len(eventos)} teclas): ande do Akio até a "
+                               "carroça com W A S D e aperte T (ou Enter) quando chegar.",
                                diario=False)
-                else:
-                    fim = agora
-                    break
-            if agora - aviso > 1:
-                aviso = agora
-                seg = 0 if inicio is None else agora - inicio
-                ctx.status(f"GRAVANDO ({seg:.0f} s, {len(eventos)} teclas): ande do Akio até a "
-                           "carroça com W A S D e aperte T quando chegar.", diario=False)
-            ctx.esperar(0.01)
+                ctx.esperar(0.01)
+        finally:
+            if fim is None and inicio is not None and eventos:
+                # parou com Esc/Parar no meio: guarda o que andou até aqui mesmo assim
+                ultimo = max(t for t, _, _ in eventos) + 0.05
+                try:
+                    salvar_caminho(self.id, limpar(eventos, ultimo), ultimo)
+                    ctx.registrar(f"Gravação interrompida: guardei o caminho até aqui "
+                                  f"({len(eventos)} teclas, {ultimo:.1f} s). Na próxima ele anda "
+                                  "por esse caminho.")
+                except Exception:
+                    pass
         return self._fim_gravacao(ctx, eventos, fim - inicio)
 
     def _fim_gravacao(self, ctx, eventos, duracao):
