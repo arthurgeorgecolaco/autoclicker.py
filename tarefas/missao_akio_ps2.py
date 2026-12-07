@@ -70,7 +70,10 @@ def _nome_tecla(tecla):
     if tecla in (keyboard.Key.shift, keyboard.Key.shift_l, keyboard.Key.shift_r):
         return "shift"
     ch = getattr(tecla, "char", None)
-    return ch.lower() if ch else None
+    if ch:
+        return ch.lower()
+    vk = getattr(tecla, "vk", None)     # com o jogo na frente às vezes só vem o código
+    return {0x57: "w", 0x41: "a", 0x53: "s", 0x44: "d", 0x54: "t"}.get(vk)
 
 
 class MissaoAkio(MissaoDeEntrega):
@@ -108,7 +111,69 @@ class MissaoAkio(MissaoDeEntrega):
 
     # ------------------------------------------------------------------ gravar
     def gravar_caminho(self, ctx):
-        """Grava as teclas W A S D (e Shift) até a pessoa apertar T na carroça."""
+        """Grava as teclas W A S D (e Shift) até a pessoa apertar T na carroça.
+
+        07/12: no PC do arthur a gravação ficou 27 s sem ver nada (nem o T). O "ouvinte" de
+        teclado (pynput) às vezes não recebe a letra quando o Roblox está na frente: chega a
+        tecla sem o caractere. Agora, no Windows, ele OLHA o estado de cada tecla direto
+        (GetAsyncKeyState, 100 vezes por segundo), que funciona com qualquer jogo."""
+        import sys
+        if sys.platform != "win32":
+            return self._gravar_pynput(ctx)
+        import ctypes
+        ler = ctypes.windll.user32.GetAsyncKeyState
+        vks = {"w": 0x57, "a": 0x41, "s": 0x53, "d": 0x44, "shift": 0x10}
+        VK_T = 0x54
+
+        def apertada(vk):
+            return bool(ler(vk) & 0x8000)
+
+        ctx.registrar("Gravando o caminho do Akio até a carroça (lendo o teclado direto).")
+        # espera soltar tudo (o T de quem acabou de falar com o Akio, por exemplo)
+        while apertada(VK_T) or any(apertada(v) for v in vks.values()):
+            ctx.esperar(0.02)
+        eventos, presas = [], set()
+        inicio = None
+        aviso = time.perf_counter()
+        while True:
+            agora = time.perf_counter()
+            for nome, vk in vks.items():
+                em_baixo = apertada(vk)
+                if em_baixo and nome not in presas:
+                    if inicio is None:
+                        inicio = agora
+                        ctx.registrar("Gravação: primeira tecla de andar recebida.")
+                    presas.add(nome)
+                    eventos.append((agora - inicio, nome, True))
+                elif not em_baixo and nome in presas:
+                    presas.discard(nome)
+                    eventos.append((agora - inicio, nome, False))
+            if apertada(VK_T):
+                if inicio is None:
+                    ctx.status("Você apertou T antes de andar. Ande com W A S D primeiro.",
+                               diario=False)
+                else:
+                    fim = agora
+                    break
+            if agora - aviso > 1:
+                aviso = agora
+                seg = 0 if inicio is None else agora - inicio
+                ctx.status(f"GRAVANDO ({seg:.0f} s, {len(eventos)} teclas): ande do Akio até a "
+                           "carroça com W A S D e aperte T quando chegar.", diario=False)
+            ctx.esperar(0.01)
+        return self._fim_gravacao(ctx, eventos, fim - inicio)
+
+    def _fim_gravacao(self, ctx, eventos, duracao):
+        eventos = limpar([e for e in eventos if e[0] <= duracao], duracao)
+        salvar_caminho(self.id, eventos, duracao)
+        ctx.registrar(f"Caminho gravado: {len(eventos)} teclas em {duracao:.1f} s "
+                      f"(salvo em {arquivo_caminho(self.id)}).")
+        if ctx.ajustes.get("gravar"):
+            ctx.registrar("Dica: desligue \"Gravar o caminho de novo\" para não gravar toda vez.")
+        return eventos, duracao
+
+    def _gravar_pynput(self, ctx):
+        """Fora do Windows: ouvinte do pynput (lê também o código da tecla, não só a letra)."""
         from pynput import keyboard
         eventos, fim, inicio = [], [], []
         presas = set()
@@ -116,7 +181,8 @@ class MissaoAkio(MissaoDeEntrega):
         def ao_apertar(tecla):
             nome = _nome_tecla(tecla)
             if nome == "t":
-                fim.append(time.perf_counter())
+                if inicio:
+                    fim.append(time.perf_counter())
                 return
             if nome in TECLAS_CAMINHO and nome not in presas:
                 if not inicio:
@@ -140,13 +206,7 @@ class MissaoAkio(MissaoDeEntrega):
                 ctx.esperar(0.1)
         finally:
             ouvinte.stop()
-        if not inicio:
-            ctx.parar_com_aviso("Nenhuma tecla W A S D foi gravada antes do T. Grave de novo.")
-        duracao = fim[0] - inicio[0]
-        eventos = limpar([e for e in eventos if e[0] <= duracao], duracao)
-        salvar_caminho(self.id, eventos, duracao)
-        ctx.registrar(f"Caminho gravado: {len(eventos)} teclas em {duracao:.1f} s.")
-        return eventos, duracao
+        return self._fim_gravacao(ctx, eventos, fim[0] - inicio[0])
 
     # ------------------------------------------------------------------ andar
     def andar(self, ctx, eventos, duracao, texto):
