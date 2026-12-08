@@ -96,6 +96,8 @@ class MissaoAkio(MissaoDeEntrega):
         "Ao gravar, ande só com W A S D (Shift pode). Nada de pulo nem dash.",
         "Se o caminho errar a carroça, ligue \"Gravar o caminho de novo\" e grave outra vez.",
         "Chat fechado (as teclas iriam para o chat).",
+        "Deixe a lista de missões aberta à esquerda: ele vê os peixes ficarem verdes e solta "
+        "o T assim que a carroça enche.",
     ]
     parametros = [
         {"id": "gravar", "nome": "Gravar o caminho de novo", "tipo": "bool", "padrao": False},
@@ -263,22 +265,68 @@ class MissaoAkio(MissaoDeEntrega):
         volta = caminho_contrario(eventos, duracao)
         ctx.registrar(f"{self.nome}: caminho de {duracao:.1f} s, {cargas} cargas na carroça.")
         conversa = {"menus3": 0, "entregas": 0, "caixa": None}
+        self._comeco = time.perf_counter()
+        self._volta = time.perf_counter()
         while True:
             if not ja_na_carroca:
                 self.andar(ctx, eventos, duracao, "Indo até a carroça…")
             ja_na_carroca = False
-            for n in range(cargas):
-                ctx.status(f"Guardando os peixes na carroça (T, {n + 1} de {cargas})…")
-                ctx.segurar_tecla(self.tecla_interagir, segurar)
-                ctx.esperar(0.5)
+            self.carregar(ctx, cargas, segurar)
             self.andar(ctx, volta, duracao, "Voltando para o Akio…")
             antes = conversa["entregas"]
             self.falar_com_npc(ctx, conversa, segurar, max_t)
+            if conversa["entregas"] > antes:
+                agora = time.perf_counter()
+                n = conversa["entregas"]
+                por_hora = n * 3600 / max(1.0, agora - self._comeco)
+                ctx.registrar(f"[Akio] volta {n} em {agora - self._volta:.0f} s | "
+                              f"{n * 6150:,} Wen | {n * 2150:,} Mastery | {por_hora:.0f} missões/h"
+                              .replace(",", "."))
+                self._volta = agora
             if conversa["entregas"] == antes:
                 ctx.parar_com_aviso(
                     "A conversa com o Akio acabou sem o ✓ de aceitar a missão de novo.\n"
                     "Faltaram peixes ou a carroça não foi carregada (caminho errado?). "
                     "Missões feitas: " + str(conversa["entregas"]))
+
+    def verdes(self, ctx):
+        img, leitor, _, _ = self.olhar(ctx)
+        return leitor.linhas_verdes(img)
+
+    def carregar(self, ctx, cargas, segurar):
+        """Segura T na carroça e SOLTA assim que ela enche: a lista de missões à esquerda
+        mostra Crustadon, Krathulon e Clown Fish em VERDE (vídeo de 03/12: ~3 s). Antes
+        segurava sempre 2 x 8 s. Se a lista não aparece (escondida), volta ao tempo fixo."""
+        if self.verdes(ctx) >= 3:
+            ctx.registrar("Carroça já estava cheia (3 linhas verdes).")
+            return
+        viu_verde = False
+        for n in range(cargas):
+            ctx.status(f"Guardando os peixes na carroça (T, {n + 1} de {cargas})…")
+            ctx.aguardar_jogo()
+            t0 = time.perf_counter()
+            cheia = 0
+            ctx.apertar_tecla(self.tecla_interagir)
+            try:
+                while time.perf_counter() - t0 < segurar:
+                    ctx.esperar(0.2)
+                    v = self.verdes(ctx)
+                    viu_verde = viu_verde or v > 0
+                    cheia = cheia + 1 if v >= 3 else 0
+                    if cheia >= 2:
+                        break
+            finally:
+                ctx.soltar_tecla(self.tecla_interagir)
+            if cheia >= 2:
+                ctx.registrar(f"Carroça cheia em {time.perf_counter() - t0:.1f} s (3 linhas verdes).")
+                ctx.esperar(0.3)
+                return
+            ctx.esperar(0.4)
+        if viu_verde:
+            ctx.registrar("A carroça não encheu (menos de 3 linhas verdes): faltam peixes? "
+                          "Voltando assim mesmo.")
+        else:
+            ctx.registrar("Não vi a lista de missões (verde) na tela: usei o tempo fixo.")
 
     def falar_com_npc(self, ctx, conversa, segurar, max_t):
         """Segura T até a conversa abrir, responde tudo e volta quando o HUD reaparece."""

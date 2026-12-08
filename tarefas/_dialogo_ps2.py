@@ -104,6 +104,32 @@ class Leitor:
             return 0
         return round((dir_ - esq) / e)
 
+    # ------------------------------------------------------------------ lista de missões
+    def linhas_verdes(self, img):
+        """Quantas linhas VERDES (riscadas = feitas) há na lista de missões à esquerda.
+        Vídeo do Akio (03/12): "Crustadon stocked 5/5", "Krathulon stocked 5/5" e
+        "Clown Fish stocked 12/12" ficam verdes (~65,135,65) quando a carroça recebe tudo.
+        3 linhas verdes = carroça cheia."""
+        e = self.e
+        x2 = int(self.w * 0.25)
+        passo = max(1, int(2 * e))
+        linhas = []
+        for y in range(int(self.h * 0.25), int(self.h * 0.88)):
+            n = 0
+            for x in range(0, x2, passo):
+                r, g, b = img.pixel(x, y)
+                if 110 <= g <= 175 and 35 <= r <= 100 and 35 <= b <= 100 and g - r >= 40 and g - b >= 35:
+                    n += 1
+            if n >= 8 * e / passo:
+                linhas.append(y)
+        faixas = []
+        for y in linhas:
+            if faixas and y - faixas[-1][1] <= max(2, int(4 * e)):
+                faixas[-1][1] = y
+            else:
+                faixas.append([y, y])
+        return sum(1 for a, b in faixas if 5 * e <= b - a + 1 <= 22 * e)
+
     # ------------------------------------------------------------------ escolhas
     def opcoes(self, img):
         """Lista de (x, y) das escolhas (pílulas) de cima para baixo. [] se não há.
