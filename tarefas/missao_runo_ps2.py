@@ -256,21 +256,25 @@ class MissaoDeEntrega(Tarefa):
         return (i if difs[i] >= 20 else None), difs[i], img, leitor
 
     def esperar_menu_parado(self, ctx, opcoes, tempo=3.0):
-        """True quando o menu ficou igual (mesmas escolhas, mesmo texto) em 3 fotos seguidas,
-        ~0,5 s, e sem o ▼ de fala sendo escrita. False se mudou de tamanho ou fechou."""
+        """True quando as escolhas ficaram no mesmo lugar em 3 fotos seguidas (~0,5 s).
+        08/12 (de dia, neve branca atrás): uma foto ou outra não via o menu e a versão
+        anterior desistia na hora. Agora só desiste se o menu sumir por ~0,8 s seguidos."""
         fim = time.perf_counter() + tempo
-        ultimo, iguais = None, 0
+        ultimo, iguais, sumiu = None, 0, 0
         while time.perf_counter() < fim:
             img, leitor, _, _ = self.olhar(ctx)
             agora = leitor.opcoes(img)
             if len(agora) != len(opcoes):
-                if not agora and leitor.pilula_branca(img) is None:
+                if not agora and leitor.hud_visivel(img):
+                    return False            # a conversa fechou
+                sumiu += 1
+                if sumiu >= 5:
                     return False
                 ctx.esperar(0.15)
                 continue
-            marca = (tuple(y for _, y in agora), tuple(leitor.larguras(img, agora)))
-            if ultimo and marca[0] == ultimo[0] and all(
-                    abs(a - b) <= 4 for a, b in zip(marca[1], ultimo[1])):
+            sumiu = 0
+            marca = tuple(y for _, y in agora)
+            if ultimo and all(abs(a - b) <= 3 for a, b in zip(marca, ultimo)):
                 iguais += 1
                 if iguais >= 2:
                     return True

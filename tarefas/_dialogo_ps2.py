@@ -196,6 +196,9 @@ class Leitor:
         w, h = self.w, self.h
         d = img.dados
         y1, y2 = max(5, int(h * 0.06)), min(h - 6, int(h * 0.80))
+        # só o meio da tela: nas laterais ficam a lista de missões e a de jogadores, que
+        # também têm linhas finas (dia 08/12 a lista enganou o leitor)
+        xa, xb = int(w * 0.12), int(w * 0.88)
         segs = {}                       # y -> lista de (x0, x1, brilho)
         for y in range(y1, y2):
             off = y * w * 4
@@ -216,7 +219,7 @@ class Leitor:
                         j += 1
                         soma += g[j]
                     comp = j - i + 1
-                    if 10 <= comp <= 150:
+                    if 10 <= comp <= 150 and xa <= (i + j) <= xb:
                         lista.append((i * 2, j * 2, sum(g0[i:j + 1]) // comp))
                     i = j + 1
                 else:

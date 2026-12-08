@@ -262,8 +262,12 @@ class MissaoAkio(MissaoDeEntrega):
         segurar = float(aj.get("segurar_t", "8"))
         cargas = int(aj.get("cargas", "2"))
         max_t = int(aj.get("max_t", "4"))
-        sozinho = aj.get("modo", "sozinho") == "sozinho" and not aj.get("gravar")
-        eventos, duracao = (None, 0.0) if aj.get("gravar") else ler_caminho(self.id)
+        # 08/12: o "Gravar o caminho de novo" ligado desligava o modo Sozinho sem avisar.
+        # Agora no modo Sozinho ele nunca grava: usa o caminho antigo só como reserva.
+        sozinho = aj.get("modo", "sozinho") == "sozinho"
+        if sozinho and aj.get("gravar"):
+            ctx.registrar("Modo Sozinho: ignorei o 'Gravar o caminho de novo' (não precisa gravar).")
+        eventos, duracao = ler_caminho(self.id) if (sozinho or not aj.get("gravar")) else (None, 0.0)
         ja_na_carroca = False
         if not eventos and not sozinho:
             eventos, duracao = self.gravar_caminho(ctx)
