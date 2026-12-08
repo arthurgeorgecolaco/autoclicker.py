@@ -21,8 +21,9 @@ import time
 from tarefas import PASTA_DADOS
 from tarefas.missao_runo_ps2 import MissaoDeEntrega
 
-TECLAS_CAMINHO = ("w", "a", "s", "d", "shift")
-CONTRARIO = {"w": "s", "s": "w", "a": "d", "d": "a", "shift": "shift"}
+TECLAS_CAMINHO = ("w", "a", "s", "d", "shift", "left", "right")
+CONTRARIO = {"w": "s", "s": "w", "a": "d", "d": "a", "shift": "shift",
+             "left": "right", "right": "left"}
 
 
 def arquivo_caminho(tarefa_id):
@@ -92,7 +93,9 @@ class MissaoAkio(MissaoDeEntrega):
     dicas = [
         "Comece do lado do Akio, com a missão The Deep Catch já aceita e a carroça vazia.",
         "Tenha no inventário 5 Crustadon, 5 Krathulon e 12 Clown Fish por missão.",
-        "NÃO mexa a câmera nem o mouse (nem na gravação, nem depois): o caminho depende dela.",
+        "Modo 'Sozinho': não precisa gravar nada. Ele gira a câmera com as setas, acha a placa "
+        "'The Deep Catch' em cima da carroça e anda até ela; depois volta fazendo o contrário.",
+        "Modo 'Pelo caminho gravado': NÃO mexa a câmera nem o mouse depois de gravar.",
         "Ao gravar, ande só com W A S D (Shift pode). Nada de pulo nem dash.",
         "Se o caminho errar a carroça, ligue \"Gravar o caminho de novo\" e grave outra vez.",
         "Chat fechado (as teclas iriam para o chat).",
@@ -100,6 +103,9 @@ class MissaoAkio(MissaoDeEntrega):
         "o T assim que a carroça enche.",
     ]
     parametros = [
+        {"id": "modo", "nome": "Como ir até a carroça", "tipo": "escolha", "padrao": "sozinho",
+         "opcoes": [("sozinho", "Sozinho (acha a placa girando a câmera)"),
+                    ("caminho", "Pelo caminho gravado")]},
         {"id": "gravar", "nome": "Gravar o caminho de novo", "tipo": "bool", "padrao": False},
         {"id": "cargas", "nome": "Na carroça, segurar T", "tipo": "escolha", "padrao": "2",
          "opcoes": [(str(n), f"{n} vezes") for n in (1, 2, 3, 4)]},
@@ -256,19 +262,32 @@ class MissaoAkio(MissaoDeEntrega):
         segurar = float(aj.get("segurar_t", "8"))
         cargas = int(aj.get("cargas", "2"))
         max_t = int(aj.get("max_t", "4"))
+        sozinho = aj.get("modo", "sozinho") == "sozinho" and not aj.get("gravar")
         eventos, duracao = (None, 0.0) if aj.get("gravar") else ler_caminho(self.id)
-        if not eventos:
+        ja_na_carroca = False
+        if not eventos and not sozinho:
             eventos, duracao = self.gravar_caminho(ctx)
             ja_na_carroca = True
-        else:
-            ja_na_carroca = False
-        volta = caminho_contrario(eventos, duracao)
-        ctx.registrar(f"{self.nome}: caminho de {duracao:.1f} s, {cargas} cargas na carroça.")
+        volta = caminho_contrario(eventos, duracao) if eventos else None
+        ctx.registrar(f"{self.nome}: {'acha a carroça sozinho pela placa' if sozinho else 'caminho gravado'}"
+                      + (f" (caminho gravado de {duracao:.1f} s de reserva)" if eventos else "")
+                      + f", {cargas} cargas na carroça.")
         conversa = {"menus3": 0, "entregas": 0, "caixa": None}
         self._comeco = time.perf_counter()
         self._volta = time.perf_counter()
         while True:
-            if not ja_na_carroca:
+            ida = None
+            if sozinho and not ja_na_carroca:
+                ida = self.ir_ate_placa(ctx)
+                if ida is None and not eventos:
+                    self.foto_problema(ctx, "nao_achei_placa")
+                    ctx.parar_com_aviso(
+                        "Girei a câmera e não achei a placa 'The Deep Catch' da carroça. "
+                        "Comece do lado do Akio com a missão aceita, ou grave um caminho "
+                        "(opção \"Gravar o caminho de novo\"). Missões: " + str(conversa["entregas"]))
+                if ida is None:
+                    ctx.registrar("Não achei a placa: usando o caminho gravado.")
+            if ida is None and not ja_na_carroca:
                 self.andar(ctx, eventos, duracao, "Indo até a carroça…")
             ja_na_carroca = False
             self.chegar(ctx, "carroca")
@@ -276,7 +295,12 @@ class MissaoAkio(MissaoDeEntrega):
                 # ponto 6: não encheu e nem viu verde -> procura a carroça por perto e tenta de novo
                 if self.chegar(ctx, "carroca", forcar=True):
                     self.carregar(ctx, cargas, segurar)
-            self.andar(ctx, volta, duracao, "Voltando para o Akio…")
+            if ida is not None:
+                # volta = o que fez na ida, de trás para frente (W vira S, ← vira →)
+                ev_ida, dur_ida = ida
+                self.andar(ctx, caminho_contrario(ev_ida, dur_ida), dur_ida, "Voltando para o Akio…")
+            else:
+                self.andar(ctx, volta, duracao, "Voltando para o Akio…")
             antes = conversa["entregas"]
             self.chegar(ctx, "akio")
             self.falar_com_npc(ctx, conversa, segurar, max_t)
@@ -293,6 +317,81 @@ class MissaoAkio(MissaoDeEntrega):
                     "A conversa com o Akio acabou sem o ✓ de aceitar a missão de novo.\n"
                     "Faltaram peixes ou a carroça não foi carregada (caminho errado?). "
                     "Missões feitas: " + str(conversa["entregas"]))
+
+    # ------------------------------------------------------------------ achar a carroça sozinho
+    def ir_ate_placa(self, ctx, limite=45.0):
+        """Acha a carroça SEM caminho gravado (08/12): procura na tela a placa "The Deep Catch"
+        (3 barrinhas, veja Leitor.placa_missao), gira a câmera com as setas ← → até ela ficar
+        no meio e anda com W, corrigindo, até aparecer o "T  Gate Stores".
+        Guarda tudo o que apertou (com o tempo) para voltar fazendo ao contrário.
+        Devolve (eventos, duração) ou None se não achou."""
+        t0 = time.perf_counter()
+        ev = []
+
+        def segura(k, seg):
+            ctx.aguardar_jogo()
+            ev.append((round(time.perf_counter() - t0, 3), k, True))
+            ctx.apertar_tecla(k)
+            try:
+                ctx.esperar(seg)
+            finally:
+                ctx.soltar_tecla(k)
+                ev.append((round(time.perf_counter() - t0, 3), k, False))
+
+        sinal = 1            # 1: seta → traz para o meio o que está à direita
+        giros = parado = 0
+        maior = 0
+        ctx.status("Procurando a placa 'The Deep Catch' da carroça…")
+        while time.perf_counter() - t0 < limite:
+            img, leitor, _, _ = self.olhar(ctx)
+            a = leitor.aviso_t(img)
+            if a and self.ALVOS["carroca"][0] <= a[2] <= self.ALVOS["carroca"][1]:
+                ctx.registrar(f"Cheguei na carroça sozinho em {time.perf_counter() - t0:.1f} s "
+                              "(vi o 'T  Gate Stores').")
+                return ev, time.perf_counter() - t0
+            p = leitor.placa_missao(img)
+            if p is None:
+                if maior >= 110 * leitor.e:
+                    # estava bem perto e a placa saiu da tela (fica no alto): já chegou
+                    ctx.registrar("A placa saiu da tela de tão perto: estou na carroça.")
+                    return ev, time.perf_counter() - t0
+                if giros >= 45:
+                    ctx.registrar("Girei a câmera ~2 voltas e não vi a placa da carroça.")
+                    break
+                ctx.status("Girando a câmera procurando a carroça…", diario=False)
+                segura("right", 0.12)
+                giros += 1
+                continue
+            dx = (p[0] - leitor.cx) / leitor.w
+            if giros:
+                # girando com →, a placa entra pela borda de onde a câmera está indo:
+                # isso mostra para que lado a seta gira (cada PC/jogo pode ser diferente)
+                if abs(dx) > 0.25:
+                    sinal = 1 if dx > 0 else -1
+                ctx.registrar(f"Placa da carroça achada (largura {p[2]} px).")
+            giros = 0
+            if abs(dx) > 0.06:
+                k = "right" if dx * sinal > 0 else "left"
+                segura(k, min(0.25, 0.04 + abs(dx) * 0.5))
+                img2, leitor2, _, _ = self.olhar(ctx)
+                p2 = leitor2.placa_missao(img2)
+                if (p2 is None and abs(dx) > 0.3) or (
+                        p2 and abs(p2[0] - leitor.cx) > abs(p[0] - leitor.cx) + 8):
+                    sinal = -sinal          # girou para o lado errado: inverte
+                    ctx.registrar("As setas giram ao contrário do que eu esperava: invertendo.")
+                continue
+            ctx.status(f"Andando até a carroça (placa {p[2]} px)…", diario=False)
+            segura("w", 0.45 if p[2] < 100 * leitor.e else 0.25)
+            if p[2] <= maior + 1:
+                parado += 1
+            else:
+                parado = 0
+            maior = max(maior, p[2])
+            if parado >= 5:
+                ctx.registrar("Parece preso (a placa não cresce): desviando para o lado.")
+                segura("d", 0.4)
+                parado = 0
+        return None
 
     def verdes(self, ctx):
         img, leitor, _, _ = self.olhar(ctx)

@@ -187,6 +187,85 @@ class Leitor:
             return cx, cy, round((max(colunas) - min(colunas)) / e)
         return None
 
+    # ------------------------------------------------------------------ placa da carroça
+    def placa_missao(self, img):
+        """(x, y, largura) da placa "The Deep Catch" em cima da carroça do Akio, ou None.
+        Vídeo de 08/12: caixinha escura com o título claro e TRÊS barras horizontais finas,
+        do mesmo tamanho e igualmente espaçadas (Crustadon / Krathulon / Clown Fish). De longe
+        e à noite a placa fica apagada, mas as 3 barras seguem visíveis (~+35 de brilho)."""
+        w, h = self.w, self.h
+        d = img.dados
+        y1, y2 = max(5, int(h * 0.06)), min(h - 6, int(h * 0.80))
+        segs = {}                       # y -> lista de (x0, x1, brilho)
+        for y in range(y1, y2):
+            off = y * w * 4
+            g0 = d[off + 1: off + w * 4: 8]          # canal G, a cada 2 px
+            ga = d[off - 4 * w * 4 + 1: off - 3 * w * 4: 8]
+            gb = d[off + 4 * w * 4 + 1: off + 5 * w * 4: 8]
+            # "linha fina mais clara que em cima e embaixo"
+            g = bytes(min(255, max(0, v - max(a, b) + 100)) if v - max(a, b) >= 12 else 0
+                      for v, a, b in zip(g0, ga, gb))
+            n = len(g)
+            i = 0
+            lista = []
+            while i < n:
+                if g[i]:
+                    j = i
+                    soma = 0
+                    while j + 1 < n and g[j + 1] and abs(g0[j + 1] - g0[j]) <= 14:
+                        j += 1
+                        soma += g[j]
+                    comp = j - i + 1
+                    if 10 <= comp <= 150:
+                        lista.append((i * 2, j * 2, sum(g0[i:j + 1]) // comp))
+                    i = j + 1
+                else:
+                    i += 1
+            if lista:
+                segs[y] = lista
+
+        def escuro_entre(ya, yb, x0, x1, ref):
+            y = (ya + yb) // 2
+            off = y * w * 4
+            g = d[off + 1 + x0 * 4: off + 1 + x1 * 4: 8]
+            return g and sum(g) / len(g) < ref - 15
+
+        for ya, la in segs.items():
+            for x0, x1, br in la:
+                comp = x1 - x0
+                for esp in range(5, 41):
+                    ok = True
+                    for k in (1, 2):
+                        achou = False
+                        for dy in (-1, 0, 1):
+                            for bx0, bx1, bb in segs.get(ya + k * esp + dy, ()):
+                                if abs(bx0 - x0) <= comp * 0.12 + 3 and abs(bx1 - x1) <= comp * 0.12 + 3:
+                                    achou = True
+                                    break
+                            if achou:
+                                break
+                        if not achou:
+                            ok = False
+                            break
+                    if not ok:
+                        continue
+                    if not (escuro_entre(ya, ya + esp, x0, x1, br)
+                            and escuro_entre(ya + esp, ya + 2 * esp, x0, x1, br)):
+                        continue
+                    if not (2.5 <= comp / esp <= 8):
+                        continue
+                    # título claro acima da 1ª barra
+                    topo = max(0, ya - int(esp * 1.6))
+                    claro = 0
+                    for y in range(topo, ya - 2):
+                        off = y * w * 4
+                        g = d[off + 1 + x0 * 4: off + 1 + x1 * 4: 4]
+                        if g and max(g) >= br + 40:
+                            claro += 1
+                    if claro >= 2:
+                        return (x0 + x1) // 2, ya + esp, comp
+        return None
+
     # ------------------------------------------------------------------ escolhas
     def opcoes(self, img):
         """Lista de (x, y) das escolhas (pílulas) de cima para baixo. [] se não há.
