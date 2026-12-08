@@ -271,9 +271,14 @@ class MissaoAkio(MissaoDeEntrega):
             if not ja_na_carroca:
                 self.andar(ctx, eventos, duracao, "Indo até a carroça…")
             ja_na_carroca = False
-            self.carregar(ctx, cargas, segurar)
+            self.chegar(ctx, "carroca")
+            if not self.carregar(ctx, cargas, segurar):
+                # ponto 6: não encheu e nem viu verde -> procura a carroça por perto e tenta de novo
+                if self.chegar(ctx, "carroca", forcar=True):
+                    self.carregar(ctx, cargas, segurar)
             self.andar(ctx, volta, duracao, "Voltando para o Akio…")
             antes = conversa["entregas"]
+            self.chegar(ctx, "akio")
             self.falar_com_npc(ctx, conversa, segurar, max_t)
             if conversa["entregas"] > antes:
                 agora = time.perf_counter()
@@ -299,7 +304,7 @@ class MissaoAkio(MissaoDeEntrega):
         segurava sempre 2 x 8 s. Se a lista não aparece (escondida), volta ao tempo fixo."""
         if self.verdes(ctx) >= 3:
             ctx.registrar("Carroça já estava cheia (3 linhas verdes).")
-            return
+            return True
         viu_verde = False
         for n in range(cargas):
             ctx.status(f"Guardando os peixes na carroça (T, {n + 1} de {cargas})…")
@@ -320,13 +325,63 @@ class MissaoAkio(MissaoDeEntrega):
             if cheia >= 2:
                 ctx.registrar(f"Carroça cheia em {time.perf_counter() - t0:.1f} s (3 linhas verdes).")
                 ctx.esperar(0.3)
-                return
+                return True
             ctx.esperar(0.4)
         if viu_verde:
             ctx.registrar("A carroça não encheu (menos de 3 linhas verdes): faltam peixes? "
                           "Voltando assim mesmo.")
-        else:
-            ctx.registrar("Não vi a lista de missões (verde) na tela: usei o tempo fixo.")
+            return True
+        if self.ve_alvo(ctx, "carroca"):
+            ctx.registrar("Estou na carroça mas nada ficou verde: faltam peixes ou a lista de "
+                          "missões está escondida. Seguindo.")
+            return True
+        ctx.registrar("Segurei T e nada ficou verde, nem vejo o aviso 'Gate Stores': "
+                      "acho que não cheguei na carroça.")
+        return False
+
+    # ------------------------------------------------------------------ chegar (pontos 6 e 7)
+    ALVOS = {"akio": (150, 400, "Shrine Messenger Akio"), "carroca": (55, 98, "Gate Stores")}
+    PROCURA = [("w", 0.25), ("a", 0.3), ("s", 0.3), ("s", 0.3), ("d", 0.3), ("d", 0.3),
+               ("w", 0.3), ("w", 0.3), ("w", 0.3), ("a", 0.6), ("s", 0.6), ("s", 0.6),
+               ("d", 0.6), ("d", 0.6), ("w", 0.6), ("w", 0.6)]
+
+    def ve_alvo(self, ctx, alvo):
+        """True se o aviso do T na tela é o do alvo (pela largura do nome no balão)."""
+        lo, hi, _ = self.ALVOS[alvo]
+        for _ in range(3):
+            img, leitor, _, _ = self.olhar(ctx)
+            a = leitor.aviso_t(img)
+            if a and lo <= a[2] <= hi:
+                return True
+            ctx.esperar(0.1)
+        return False
+
+    def chegar(self, ctx, alvo, forcar=False):
+        """Ponto 7: confere se chegou (o jogo mostra o "T  Gate Stores" ou o
+        "T  Shrine Messenger Akio"). Ponto 6: se não, procura por perto em espiral com
+        passinhos W A S D, olhando o aviso depois de cada passo. True = achou."""
+        nome = self.ALVOS[alvo][2]
+        if self.ve_alvo(ctx, alvo):
+            return True
+        if alvo == "carroca" and not forcar:
+            # o aviso da carroça é pequeno e às vezes some atrás dos efeitos: quem confirma
+            # de verdade são as linhas verdes ao segurar T (carregar). Só procura se falhar.
+            return True
+        ctx.status(f"Não vejo o aviso '{nome}': procurando por perto…")
+        for k, seg in self.PROCURA:
+            ctx.aguardar_jogo()
+            ctx.apertar_tecla(k)
+            try:
+                ctx.esperar(seg)
+            finally:
+                ctx.soltar_tecla(k)
+            ctx.esperar(0.25)
+            if self.ve_alvo(ctx, alvo):
+                ctx.registrar(f"Achei '{nome}' procurando por perto (depois de {k.upper()}).")
+                return True
+        ctx.registrar(f"Procurei '{nome}' por perto e não achei.")
+        self.foto_problema(ctx, f"nao_achei_{alvo}")
+        return False
 
     def falar_com_npc(self, ctx, conversa, segurar, max_t):
         """Segura T até a conversa abrir, responde tudo e volta quando o HUD reaparece."""
@@ -336,7 +391,10 @@ class MissaoAkio(MissaoDeEntrega):
                 break
             ctx.esperar(0.5)
         else:
-            ctx.parar_com_aviso(
+            if self.chegar(ctx, "akio", forcar=True) and self.segurar_t(ctx, segurar):
+                ctx.registrar("Akio achado por perto: conversa aberta.")
+            else:
+                ctx.parar_com_aviso(
                 f"Segurei T {max_t} vezes e o Akio não respondeu: o personagem não voltou "
                 "para perto dele. Grave o caminho de novo (opção \"Gravar o caminho de novo\"). "
                 "Missões feitas: " + str(conversa["entregas"]))

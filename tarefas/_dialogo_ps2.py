@@ -130,6 +130,63 @@ class Leitor:
                 faixas.append([y, y])
         return sum(1 for a, b in faixas if 5 * e <= b - a + 1 <= 22 * e)
 
+    # ------------------------------------------------------------------ aviso do T
+    def aviso_t(self, img):
+        """(x, y, largura_do_nome) do aviso de interagir do jogo (bolinha/losango BRANCO com
+        o T escuro e, à direita, o balão com o nome: "Shrine Messenger Akio", "Gate Stores"),
+        ou None. Vídeos de 03/12 e 08/12. O nome diz QUEM está perto: Akio ~190 px de texto,
+        Gate Stores ~110."""
+        e = self.e
+        passo = max(2, int(3 * e))
+        x1, x2 = int(self.w * 0.15), int(self.w * 0.85)
+        y1, y2 = int(self.h * 0.12), int(self.h * 0.92)
+        brancos = set()
+        for y in range(y1, y2, passo):
+            for x in range(x1, x2, passo):
+                r, g, b = img.pixel(x, y)
+                if r >= 230 and g >= 230 and b >= 230:
+                    brancos.add((x // passo, y // passo))
+        vistos = set()
+        for c in brancos:
+            if c in vistos:
+                continue
+            pilha, blob = [c], []
+            vistos.add(c)
+            while pilha:
+                a = pilha.pop()
+                blob.append(a)
+                for d in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    v = (a[0] + d[0], a[1] + d[1])
+                    if v in brancos and v not in vistos:
+                        vistos.add(v)
+                        pilha.append(v)
+            xs = [a[0] for a in blob]
+            ys = [a[1] for a in blob]
+            bw = (max(xs) - min(xs) + 1) * passo
+            bh = (max(ys) - min(ys) + 1) * passo
+            if not (24 * e <= bw <= 80 * e and 24 * e <= bh <= 80 * e and 0.7 <= bw / bh <= 1.4):
+                continue
+            if len(blob) * passo * passo < bw * bh * 0.6:
+                continue
+            cx = (min(xs) + max(xs) + 1) * passo // 2
+            cy = (min(ys) + max(ys) + 1) * passo // 2
+            # o T no meio é escuro
+            r0 = max(2, int(bw * 0.12))
+            if not any(max(img.pixel(cx + dx, cy + dy)) < 110
+                       for dx in range(-r0, r0 + 1, 2) for dy in range(-r0, r0 + 1, 2)):
+                continue
+            # balão com texto branco à direita
+            ini = cx + int(bw / 2 + 6 * e)
+            colunas = []
+            for x in range(ini, min(self.w - 1, ini + int(260 * e)), max(1, int(e))):
+                if any(min(img.pixel(x, yy)) >= 200
+                       for yy in range(max(0, cy - int(10 * e)), min(self.h, cy + int(6 * e)), max(1, int(2 * e)))):
+                    colunas.append(x)
+            if len(colunas) < 25 * e / max(1, int(e)):
+                continue
+            return cx, cy, round((max(colunas) - min(colunas)) / e)
+        return None
+
     # ------------------------------------------------------------------ escolhas
     def opcoes(self, img):
         """Lista de (x, y) das escolhas (pílulas) de cima para baixo. [] se não há.
